@@ -6,7 +6,7 @@
 })(this, () => ({
   RTL_HOST: '193.24.208.6',   // machine running rtl_tcp
   RTL_PORT: 1240,
-  WS_URL: 'wss://tomatoes-publishers-why-facilitate.trycloudflare.com', // your cloudflared URL (use wss://)
+  WS_URL: 'wss://itself-sheffield-johnson-soft.trycloudflare.com', // your cloudflared URL (use wss://)
   WS_PORT: 8080,              // local port server.js listens on
   SAMPLE_RATE: 1024000,       // must be a valid rtl_tcp rate
   CENTER_FREQ: 7100000,       // Hz, receive frequency (before upconverter)
