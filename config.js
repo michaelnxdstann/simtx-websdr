@@ -1,2 +1,2 @@
 // The bridge rewrites this file with the current Cloudflare tunnel link.
-window.BRIDGE_URL = "wss://spatial-assessment-sagem-vote.trycloudflare.com";
+window.BRIDGE_URL = "wss://units-ooo-absolute-hanging.trycloudflare.com";
