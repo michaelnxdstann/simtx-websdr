@@ -12,92 +12,24 @@ const RTL_PORT = Number(process.env.RTL_PORT || 1240);
 const PORT = Number(process.env.PORT || 8080);
 const CONFIG = path.join(__dirname, "config.js");
 const RATES = [250000, 1024000, 1200000, 1800000, 2048000, 2400000];
-const state = { frequency: 99.7, sampleRate: 1024000, connected: false, agc: true, gain: 20, gains: 29 };
-let radio = null;
-let dsp = null;
-let rds = null;
+const FILES = { "/": ["index.html", "text/html; charset=utf-8"], "/index.html": ["index.html", "text/html; charset=utf-8"], "/config.js": ["config.js", "text/javascript"], "/assets/BDP.png": ["assets/BDP.png", "image/png"], "/assets/background.png": ["assets/background.png", "image/png"] };
 let tunnel = null;
-
 function writeConfig(url) {
   fs.writeFileSync(CONFIG,
     "// The bridge rewrites this file with the current Cloudflare tunnel link.\n" +
     `window.BRIDGE_URL = ${JSON.stringify(url)};\n`);
 }
 
-// ---------- WebSocket ----------
-// The same port serves the page and the WebSocket. Only these files are public.
-const FILES = {
-  "/": ["index.html", "text/html; charset=utf-8"],
-  "/index.html": ["index.html", "text/html; charset=utf-8"],
-  "/config.js": ["config.js", "text/javascript"],
-  "/BDP.png": ["BDP.png", "image/png"],
-  "/background.png": ["background.png", "image/png"],
-  "/assets/BDP.png": ["assets/BDP.png", "image/png"],
-  "/assets/background.png": ["assets/background.png", "image/png"],
-};
-const web = http.createServer((request, response) => {
-  const url = request.url.split("?")[0];
-  const style = /^\/colormap\/[\w-]+\.json$/.test(url);
-  if (!style && !Object.hasOwn(FILES, url)) return response.writeHead(404).end("Not found");
-  const [file, type] = style ? [url.slice(1), "application/json"] : FILES[url];
-  fs.readFile(path.join(__dirname, file), (error, data) => {
-    if (error) return response.writeHead(404).end("Not found");
-    response.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" }).end(data);
-  });
+const web = http.createServer((req,res) => {
+ const url = req.url.split("?")[0];
+ if (!Object.hasOwn(FILES,url)) return res.writeHead(404).end("Not found");
+ const [file,type] = FILES[url];
+ fs.readFile(path.join(__dirname,file),(err,data) => { if(err) return res.writeHead(404).end(); res.writeHead(200,{"Content-Type":type,"Cache-Control":"no-store"}).end(data); });
 });
-const server = new WebSocketServer({ server: web });
-
-function broadcast(data) {
-  for (const client of server.clients) {
-    // Skip clients that are too slow, so memory does not keep growing.
-    if (client.readyState === 1 && client.bufferedAmount < 1e6) client.send(data);
-  }
-}
-
-function command(code, value) {
-  if (!radio || radio.connecting || radio.destroyed) return;
-  const packet = Buffer.alloc(5);
-  packet.writeUInt8(code, 0);
-  packet.writeUInt32BE(value, 1);
-  radio.write(packet);
-}
-
-server.on("connection", (ws) => {
-  ws.on("error", () => {});
-  ws.send(JSON.stringify(state));
-  if (rds) ws.send(JSON.stringify({ rds: rds.data }));
-  ws.on("message", (message) => {
-    let request;
-    try { request = JSON.parse(message); } catch { return; }
-    const frequency = Number(request?.frequency ?? state.frequency);
-    const sampleRate = Number(request?.sampleRate ?? state.sampleRate);
-    const agc = Boolean(request?.agc ?? state.agc);
-    const gain = Number(request?.gain ?? state.gain);
-    if (!Number.isInteger(gain) || gain < 0 || gain >= state.gains) return;
-    if (!(frequency >= 24 && frequency <= 1700) || !RATES.includes(sampleRate)) return;
-    if (sampleRate !== state.sampleRate) {
-      command(0x02, sampleRate);
-      dsp = new FM(sampleRate);
-    }
-    if (sampleRate !== state.sampleRate || frequency !== state.frequency) {
-      rds = null; // new station
-      broadcast(JSON.stringify({ rds: { pi: "", ps: "", rt: "" } }));
-    }
-    const gainChanged = agc !== state.agc || gain !== state.gain;
-    Object.assign(state, { frequency, sampleRate, agc, gain });
-    if (gainChanged) applyGain();
-    command(0x01, Math.round(frequency * 1e6));
-    broadcast(JSON.stringify(state));
-  });
-});
-
-// AGC on: RTL2832 AGC plus automatic tuner gain. AGC off: the slider sets the tuner gain.
-function applyGain() {
-  command(0x08, state.agc ? 1 : 0);
-  command(0x03, state.agc ? 0 : 1);
-  if (!state.agc) command(0x0d, state.gain); // gain by index
-}
-
+const server = new WebSocketServer({server:web, maxPayload:4096});
+let nextId = 1;
+const clients = new Map();
+function chatBroadcast(data) { const msg=JSON.stringify(data); for(const ws of clients.keys()) if(ws.readyState===1 && ws.bufferedAmount<1000000) ws.send(msg); }
 // ---------- Signal processing ----------
 // Low-pass filter and downsample, keeping history between blocks.
 function decimator(cutoff, rate, factor, length = 101) {
@@ -361,74 +293,80 @@ function packet(type, data) {
     Buffer.from(data.buffer, data.byteOffset, data.byteLength)]);
 }
 
-// ---------- Radio ----------
-function connectRadio() {
-  let pending = Buffer.alloc(0);
-  let greeted = false;
-  radio = net.connect(RTL_PORT, RTL_HOST);
-  radio.setTimeout(10000, () => radio.destroy(new Error("timed out")));
-  radio.on("error", (error) => console.log("Radio error:", error.message));
-
-  radio.on("data", (chunk) => {
-    pending = Buffer.concat([pending, chunk]);
-    if (!greeted) {
-      if (pending.length < 12) return;
-      if (pending.toString("latin1", 0, 4) !== "RTL0") {
-        radio.destroy(new Error("not an rtl_tcp server"));
-        return;
-      }
-      state.gains = pending.readUInt32BE(8) || 29;
-      state.gain = Math.min(state.gain, state.gains - 1);
-      pending = pending.subarray(12);
-      greeted = true;
-      dsp = new FM(state.sampleRate);
-      rds = null;
-      command(0x02, state.sampleRate);
-      command(0x01, Math.round(state.frequency * 1e6));
-      applyGain();
-      state.connected = true;
-      broadcast(JSON.stringify(state));
-      console.log("Radio connected.");
-    }
-    while (pending.length >= dsp.block * 2) {
-      const raw = pending.subarray(0, dsp.block * 2);
-      pending = pending.subarray(dsp.block * 2);
-      if (!server.clients.size) continue;
-      const i = new Float32Array(dsp.block), q = new Float32Array(dsp.block);
-      for (let n = 0; n < dsp.block; n++) {
-        i[n] = (raw[2 * n] - 127.5) / 127.5;
-        q[n] = (raw[2 * n + 1] - 127.5) / 127.5;
-      }
-      broadcast(packet(1, dsp.process(i, q)));
-      broadcast(packet(2, spectrum(i, q)));
-      broadcast(packet(3, mpxSpectrum(dsp.mpx, dsp.ifRate)));
-      rds ??= new RDS(dsp.ifRate);
-      rds.process(dsp.mpx);
-      if (rds.changed) {
-        rds.changed = false;
-        broadcast(JSON.stringify({ rds: rds.data }));
-      }
-    }
+server.on("connection", ws => {
+ const id=nextId++; const name="Listener "+id; clients.set(ws,name);
+ const state={frequency:99.7,sampleRate:1024000,connected:false,agc:true,gain:20,gains:29};
+ let radio=null,dsp=null,rds=null,retry=null,closed=false;
+ function send(data){if(ws.readyState===1 && ws.bufferedAmount<1000000) ws.send(data);}
+ function broadcast(data){send(data);}
+ function command(code,value){if(!radio || radio.connecting || radio.destroyed) return; const b=Buffer.alloc(5); b.writeUInt8(code); b.writeUInt32BE(value,1); radio.write(b);}
+ function applyGain(){command(0x08,state.agc?1:0);command(0x03,state.agc?0:1);if(!state.agc)command(0x0d,state.gain);}
+ send(JSON.stringify(state)); send(JSON.stringify({chatName:name}));
+ ws.on("error",()=>{});
+ ws.on("message",raw=>{
+  let req; try{req=JSON.parse(raw);}catch{return;} if(!req || typeof req!=="object")return;
+  if(typeof req.chat==="string"){
+   const msg=req.chat.trim().slice(0,300); const now=Date.now();
+   if(msg && (!ws.lastChat || now-ws.lastChat>=1000)){ws.lastChat=now;chatBroadcast({chat:{name,text:msg}});} return;
+  }
+  const frequency=Number(req.frequency??state.frequency), sampleRate=Number(req.sampleRate??state.sampleRate), agc=Boolean(req.agc??state.agc), gain=Number(req.gain??state.gain);
+  if(!Number.isInteger(gain)||gain<0||gain>=state.gains||!(frequency>=24&&frequency<=1700)||!RATES.includes(sampleRate))return;
+  const rateChanged=sampleRate!==state.sampleRate, freqChanged=frequency!==state.frequency, gainChanged=agc!==state.agc||gain!==state.gain;
+  if(rateChanged){command(0x02,sampleRate);dsp=new FM(sampleRate);}
+  if(rateChanged||freqChanged){rds=null;send(JSON.stringify({rds:{pi:"",ps:"",rt:""}}));}
+  Object.assign(state,{frequency,sampleRate,agc,gain}); if(gainChanged)applyGain(); if(freqChanged)command(0x01,Math.round(frequency*1e6)); send(JSON.stringify(state));
+ });
+ function connectRadio(){
+  if(closed)return;
+  let pending=Buffer.alloc(0),greeted=false;
+  const sock=net.connect(RTL_PORT,RTL_HOST);radio=sock;
+  sock.setTimeout(10000,()=>sock.destroy(new Error("radio timeout")));
+  sock.on("error",e=>console.log(name,"radio:",e.message));
+  sock.on("data",chunk=>{
+   pending=Buffer.concat([pending,chunk]);
+   if(!greeted){if(pending.length<12)return; if(pending.toString("latin1",0,4)!=="RTL0"){sock.destroy(new Error("not rtl_tcp"));return;}
+    state.gains=pending.readUInt32BE(8)||29;state.gain=Math.min(state.gain,state.gains-1);pending=pending.subarray(12);greeted=true;
+    dsp=new FM(state.sampleRate);rds=null;command(0x02,state.sampleRate);command(0x01,Math.round(state.frequency*1e6));applyGain();state.connected=true;send(JSON.stringify(state));
+   }
+   while(pending.length>=dsp.block*2){
+    const raw=pending.subarray(0,dsp.block*2);pending=pending.subarray(dsp.block*2);
+    const i=new Float32Array(dsp.block),q=new Float32Array(dsp.block);
+    for(let n=0;n<dsp.block;n++){i[n]=(raw[2*n]-127.5)/127.5;q[n]=(raw[2*n+1]-127.5)/127.5;}
+    send(packet(1,dsp.process(i,q)));send(packet(2,spectrum(i,q)));send(packet(3,mpxSpectrum(dsp.mpx,dsp.ifRate)));
+    rds??=new RDS(dsp.ifRate);rds.process(dsp.mpx);if(rds.changed){rds.changed=false;send(JSON.stringify({rds:rds.data}));}
+   }
   });
-
-  radio.on("close", () => {
-    state.connected = false;
-    broadcast(JSON.stringify(state));
-    console.log("Radio unavailable, retrying in 5 s.");
-    setTimeout(connectRadio, 5000);
-  });
-}
-
+  sock.on("close",()=>{state.connected=false;send(JSON.stringify(state));if(!closed)retry=setTimeout(connectRadio,5000);});
+ }
+ ws.on("close",()=>{closed=true;clearTimeout(retry);if(radio)radio.destroy();clients.delete(ws);});
+ connectRadio();
+});
 // ---------- Tunnel ----------
 function startTunnel() {
-  tunnel = spawn("cloudflared", ["tunnel", "--url", `http://127.0.0.1:${PORT}`],
+  // Prefer cloudflared.exe next to this file, otherwise the one on PATH.
+  const local = path.join(__dirname, "cloudflared.exe");
+  const program = fs.existsSync(local) ? local : "cloudflared";
+  console.log("Starting tunnel with", program);
+  tunnel = spawn(program, ["tunnel", "--url", `http://127.0.0.1:${PORT}`],
     { stdio: ["ignore", "ignore", "pipe"] });
   let log = "";
+  let linked = false;
+  const recent = [];
+  const waiting = setTimeout(() => {
+    console.log("No tunnel link after 30 s. Last cloudflared messages:\n" + recent.join("\n"));
+  }, 30000);
   tunnel.stderr.on("data", (data) => {
+    for (const line of String(data).split(/\r?\n/).filter(Boolean)) {
+      recent.push(line);
+      if (recent.length > 10) recent.shift();
+      if (/ ERR |failed/i.test(line) && !linked) console.log("cloudflared:", line);
+    }
     log = (log + data).slice(-4000);
     const match = log.match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/);
     if (match) {
       const url = match[0].replace("https://", "wss://");
+      linked = true;
+      clearTimeout(waiting);
       writeConfig(url);
       console.log("config.js updated:", url);
       log = "";
@@ -439,7 +377,9 @@ function startTunnel() {
     missing = error.code === "ENOENT";
     console.log(missing ? "cloudflared not found. The bridge works on this computer only." : error.message);
   });
-  tunnel.on("close", () => {
+  tunnel.on("close", (code) => {
+    clearTimeout(waiting);
+    if (!missing) console.log(`cloudflared stopped (code ${code}).\n` + (linked ? "" : recent.join("\n")));
     writeConfig("");
     if (!missing) setTimeout(startTunnel, 5000);
   });
@@ -456,6 +396,5 @@ process.on("SIGTERM", stop);
 web.listen(PORT, "127.0.0.1", () => {
   console.log(`Open http://localhost:${PORT}`);
   writeConfig("");
-  connectRadio();
   startTunnel();
 });
