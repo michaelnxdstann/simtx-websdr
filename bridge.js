@@ -1,0 +1,461 @@
+// FM receiver bridge: rtl_tcp to WebSocket, with a Cloudflare quick tunnel.
+// Run:  npm install ws   then   node bridge.js
+const fs = require("fs");
+const http = require("http");
+const net = require("net");
+const path = require("path");
+const { spawn } = require("child_process");
+const { WebSocketServer } = require("ws");
+
+const RTL_HOST = process.env.RTL_HOST || "193.24.208.6";
+const RTL_PORT = Number(process.env.RTL_PORT || 1240);
+const PORT = Number(process.env.PORT || 8080);
+const CONFIG = path.join(__dirname, "config.js");
+const RATES = [250000, 1024000, 1200000, 1800000, 2048000, 2400000];
+const state = { frequency: 99.7, sampleRate: 1024000, connected: false, agc: true, gain: 20, gains: 29 };
+let radio = null;
+let dsp = null;
+let rds = null;
+let tunnel = null;
+
+function writeConfig(url) {
+  fs.writeFileSync(CONFIG,
+    "// The bridge rewrites this file with the current Cloudflare tunnel link.\n" +
+    `window.BRIDGE_URL = ${JSON.stringify(url)};\n`);
+}
+
+// ---------- WebSocket ----------
+// The same port serves the page and the WebSocket. Only these files are public.
+const FILES = {
+  "/": ["index.html", "text/html; charset=utf-8"],
+  "/index.html": ["index.html", "text/html; charset=utf-8"],
+  "/config.js": ["config.js", "text/javascript"],
+  "/BDP.png": ["BDP.png", "image/png"],
+  "/background.png": ["background.png", "image/png"],
+  "/assets/BDP.png": ["assets/BDP.png", "image/png"],
+  "/assets/background.png": ["assets/background.png", "image/png"],
+};
+const web = http.createServer((request, response) => {
+  const url = request.url.split("?")[0];
+  const style = /^\/colormap\/[\w-]+\.json$/.test(url);
+  if (!style && !Object.hasOwn(FILES, url)) return response.writeHead(404).end("Not found");
+  const [file, type] = style ? [url.slice(1), "application/json"] : FILES[url];
+  fs.readFile(path.join(__dirname, file), (error, data) => {
+    if (error) return response.writeHead(404).end("Not found");
+    response.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" }).end(data);
+  });
+});
+const server = new WebSocketServer({ server: web });
+
+function broadcast(data) {
+  for (const client of server.clients) {
+    // Skip clients that are too slow, so memory does not keep growing.
+    if (client.readyState === 1 && client.bufferedAmount < 1e6) client.send(data);
+  }
+}
+
+function command(code, value) {
+  if (!radio || radio.connecting || radio.destroyed) return;
+  const packet = Buffer.alloc(5);
+  packet.writeUInt8(code, 0);
+  packet.writeUInt32BE(value, 1);
+  radio.write(packet);
+}
+
+server.on("connection", (ws) => {
+  ws.on("error", () => {});
+  ws.send(JSON.stringify(state));
+  if (rds) ws.send(JSON.stringify({ rds: rds.data }));
+  ws.on("message", (message) => {
+    let request;
+    try { request = JSON.parse(message); } catch { return; }
+    const frequency = Number(request?.frequency ?? state.frequency);
+    const sampleRate = Number(request?.sampleRate ?? state.sampleRate);
+    const agc = Boolean(request?.agc ?? state.agc);
+    const gain = Number(request?.gain ?? state.gain);
+    if (!Number.isInteger(gain) || gain < 0 || gain >= state.gains) return;
+    if (!(frequency >= 24 && frequency <= 1700) || !RATES.includes(sampleRate)) return;
+    if (sampleRate !== state.sampleRate) {
+      command(0x02, sampleRate);
+      dsp = new FM(sampleRate);
+    }
+    if (sampleRate !== state.sampleRate || frequency !== state.frequency) {
+      rds = null; // new station
+      broadcast(JSON.stringify({ rds: { pi: "", ps: "", rt: "" } }));
+    }
+    const gainChanged = agc !== state.agc || gain !== state.gain;
+    Object.assign(state, { frequency, sampleRate, agc, gain });
+    if (gainChanged) applyGain();
+    command(0x01, Math.round(frequency * 1e6));
+    broadcast(JSON.stringify(state));
+  });
+});
+
+// AGC on: RTL2832 AGC plus automatic tuner gain. AGC off: the slider sets the tuner gain.
+function applyGain() {
+  command(0x08, state.agc ? 1 : 0);
+  command(0x03, state.agc ? 0 : 1);
+  if (!state.agc) command(0x0d, state.gain); // gain by index
+}
+
+// ---------- Signal processing ----------
+// Low-pass filter and downsample, keeping history between blocks.
+function decimator(cutoff, rate, factor, length = 101) {
+  const taps = new Float32Array(length);
+  let sum = 0;
+  for (let i = 0; i < length; i++) {
+    const x = (2 * cutoff / rate) * (i - (length - 1) / 2);
+    const sinc = x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x);
+    sum += taps[i] = sinc * (0.54 - 0.46 * Math.cos((2 * Math.PI * i) / (length - 1)));
+  }
+  for (let i = 0; i < length; i++) taps[i] /= sum;
+  let history = new Float32Array(length - 1);
+  return (input) => {
+    const data = new Float32Array(length - 1 + input.length);
+    data.set(history);
+    data.set(input, length - 1);
+    history = data.slice(input.length);
+    const out = new Float32Array(Math.ceil(input.length / factor));
+    for (let n = 0; n < out.length; n++) {
+      let total = 0;
+      for (let k = 0; k < length; k++) total += data[n * factor + k] * taps[k];
+      out[n] = total;
+    }
+    return out;
+  };
+}
+
+class FM {
+  constructor(rate) {
+    const factor = Math.max(1, Math.round(rate / 240000));
+    this.ifRate = rate / factor;
+    this.block = Math.floor(rate / 20 / factor) * factor; // about 50 ms
+    this.filterI = decimator(100000, rate, factor);
+    this.filterQ = decimator(100000, rate, factor);
+    this.filterAudio = decimator(15000, this.ifRate, 1);
+    this.lastI = this.lastQ = this.tail = this.position = this.level = 0;
+  }
+
+  process(i, q) {
+    const fi = this.filterI(i), fq = this.filterQ(q);
+    const demod = new Float32Array(fi.length);
+    const gain = this.ifRate / (2 * Math.PI * 75000);
+    for (let n = 0; n < fi.length; n++) {
+      demod[n] = gain * Math.atan2(
+        fq[n] * this.lastI - fi[n] * this.lastQ,
+        fi[n] * this.lastI + fq[n] * this.lastQ);
+      this.lastI = fi[n];
+      this.lastQ = fq[n];
+    }
+    this.mpx = demod;
+    const audio = this.filterAudio(demod);
+    const y = new Float32Array(audio.length + 1);
+    y[0] = this.tail;
+    y.set(audio, 1);
+    this.tail = y[audio.length];
+
+    const step = this.ifRate / 48000; // resample to 48 kHz
+    const a = 1 - Math.exp(-1 / (48000 * 50e-6)); // 50 us de-emphasis (Europe)
+    const out = [];
+    let t = this.position;
+    for (; t < audio.length; t += step) {
+      const n = Math.floor(t);
+      const sample = y[n] + (y[n + 1] - y[n]) * (t - n);
+      this.level += a * (sample - this.level);
+      out.push(Math.max(-1, Math.min(1, this.level * 0.8)) * 32767);
+    }
+    this.position = t - audio.length;
+    return Int16Array.from(out);
+  }
+}
+
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) {
+      [re[i], re[j]] = [re[j], re[i]];
+      [im[i], im[j]] = [im[j], im[i]];
+    }
+  }
+  for (let size = 2; size <= n; size *= 2) {
+    for (let k = 0; k < size / 2; k++) {
+      const c = Math.cos((-2 * Math.PI * k) / size), s = Math.sin((-2 * Math.PI * k) / size);
+      for (let a = k; a < n; a += size) {
+        const b = a + size / 2;
+        const x = re[b] * c - im[b] * s, y = re[b] * s + im[b] * c;
+        re[b] = re[a] - x; im[b] = im[a] - y;
+        re[a] += x; im[a] += y;
+      }
+    }
+  }
+}
+
+function spectrum(i, q) {
+  const power = new Float64Array(1024);
+  for (let frame = 0; frame < 8; frame++) {
+    const re = new Float64Array(1024), im = new Float64Array(1024);
+    for (let n = 0; n < 1024; n++) {
+      const window = 0.5 - 0.5 * Math.cos((2 * Math.PI * n) / 1023);
+      re[n] = i[frame * 1024 + n] * window;
+      im[n] = q[frame * 1024 + n] * window;
+    }
+    fft(re, im);
+    for (let n = 0; n < 1024; n++) power[n] += (re[n] ** 2 + im[n] ** 2) / 8;
+  }
+  const db = Array.from(power, (_, n) => 10 * Math.log10(power[(n + 512) % 1024] + 1e-12));
+  const floor = [...db].sort((a, b) => a - b)[204];
+  return Uint8Array.from(db, (v) => Math.max(0, Math.min(255, ((v - floor) * 255) / 45)));
+}
+
+// ---------- RDS decoder ----------
+const OFFSETS = { A: 0x0fc, B: 0x198, C: 0x168, c: 0x350, D: 0x1b4 };
+
+function offsetOf(block) { // checkword XOR CRC of the 16 data bits
+  let crc = (block >>> 10) << 10;
+  for (let bit = 25; bit >= 10; bit--) if (crc & (1 << bit)) crc ^= 0x5b9 << (bit - 10);
+  return (crc ^ block) & 0x3ff;
+}
+
+const rdsChar = (c) => c >= 32 && c < 127 ? String.fromCharCode(c)
+  : c >= 0x80 && c < 0xa0 ? "áàéèíìóòúùÑÇŞβ¡Ĳâäêëîïôöûüñçşǧıĳ"[c - 0x80] : " ";
+
+class RDS {
+  constructor(rate) {
+    this.rate = rate;
+    const factor = Math.floor(rate / 19000);
+    this.filterI = decimator(2400, rate, factor, 511);
+    this.filterQ = decimator(2400, rate, factor, 511);
+    this.step = rate / factor / 19000; // resample to 16 samples per bit
+    this.osc = this.position = this.lastI = this.lastQ = 0;
+    this.theta = this.drift = this.power = 0;
+    this.window = new Float32Array(16);
+    this.energy = new Float32Array(16);
+    this.count = this.lastSample = this.previous = 0;
+    this.register = this.bits = this.lastA = this.wait = this.index = this.errors = 0;
+    this.synced = false;
+    this.group = [];
+    this.ps = Array(8).fill(" ");
+    this.rt = Array(64).fill(" ");
+    this.data = { pi: "", ps: "", rt: "" };
+    this.changed = false;
+  }
+
+  process(mpx) {
+    const i = new Float32Array(mpx.length), q = new Float32Array(mpx.length);
+    for (let n = 0; n < mpx.length; n++) { // shift 57 kHz down to 0 Hz
+      i[n] = mpx[n] * Math.cos(this.osc);
+      q[n] = -mpx[n] * Math.sin(this.osc);
+      this.osc = (this.osc + (2 * Math.PI * 57000) / this.rate) % (2 * Math.PI);
+    }
+    const fi = [this.lastI, ...this.filterI(i)], fq = [this.lastQ, ...this.filterQ(q)];
+    let t = this.position;
+    for (; t < fi.length - 1; t += this.step) {
+      const n = Math.floor(t), f = t - n;
+      this.sample(fi[n] + (fi[n + 1] - fi[n]) * f, fq[n] + (fq[n + 1] - fq[n]) * f);
+    }
+    this.position = t - (fi.length - 1);
+    this.lastI = fi[fi.length - 1];
+    this.lastQ = fq[fq.length - 1];
+  }
+
+  sample(i, q) {
+    // Costas loop: follow the carrier phase.
+    const c = Math.cos(this.theta), s = Math.sin(this.theta);
+    const x = i * c + q * s, y = q * c - i * s;
+    this.power += 0.002 * (x * x + y * y - this.power);
+    const error = (x * y) / (this.power + 1e-12);
+    this.drift += 0.00002 * error;
+    this.theta = (this.theta + this.drift + 0.01 * error) % (2 * Math.PI);
+
+    // Matched filter for the biphase symbol, then pick the best sampling instant.
+    const phase = this.count++ % 16;
+    this.window[phase] = x;
+    let sum = 0;
+    for (let k = 0; k < 16; k++) sum += this.window[(phase + 1 + k) % 16] * (k < 8 ? 1 : -1);
+    this.energy[phase] += 0.02 * (Math.abs(sum) - this.energy[phase]);
+    let best = 0;
+    for (let k = 1; k < 16; k++) if (this.energy[k] > this.energy[best]) best = k;
+    if (phase !== best || this.count - this.lastSample < 8) return;
+    this.lastSample = this.count;
+    const bit = sum > 0 ? 1 : 0;
+    this.bit(bit ^ this.previous);
+    this.previous = bit;
+  }
+
+  bit(value) {
+    this.register = ((this.register << 1) | value) & 0x3ffffff;
+    this.bits++;
+    if (!this.synced) {
+      const offset = offsetOf(this.register);
+      if (offset === OFFSETS.A) {
+        this.lastA = this.bits;
+        this.first = this.register >>> 10;
+      } else if (offset === OFFSETS.B && this.bits - this.lastA === 26) {
+        this.synced = true;
+        this.group = [this.first, this.register >>> 10];
+        this.index = 2;
+        this.wait = this.errors = 0;
+      }
+      return;
+    }
+    if (++this.wait < 26) return;
+    this.wait = 0;
+    const offset = offsetOf(this.register);
+    const ok = offset === OFFSETS["ABCD"[this.index]] || (this.index === 2 && offset === OFFSETS.c);
+    this.group[this.index] = ok ? this.register >>> 10 : null;
+    this.errors = ok ? 0 : this.errors + 1;
+    if (this.errors > 12) this.synced = false;
+    if (this.index === 3) this.decode(...this.group);
+    this.index = (this.index + 1) % 4;
+  }
+
+  decode(a, b, c, d) {
+    if (a != null) this.set("pi", a.toString(16).toUpperCase().padStart(4, "0"));
+    if (b == null) return;
+    const type = b >> 12, versionB = (b >> 11) & 1;
+    const put = (text, at, word) => {
+      text[at] = word >> 8 === 13 ? "\r" : rdsChar(word >> 8);
+      text[at + 1] = (word & 255) === 13 ? "\r" : rdsChar(word & 255);
+    };
+    if (type === 0 && d != null) {
+      put(this.ps, (b & 3) * 2, d);
+      this.set("ps", this.ps.join(""));
+    } else if (type === 2) {
+      const flag = (b >> 4) & 1;
+      if (flag !== this.flag) this.rt.fill(" ");
+      this.flag = flag;
+      if (!versionB && c != null) put(this.rt, (b & 15) * 4, c);
+      if (d != null) put(this.rt, versionB ? (b & 15) * 2 : (b & 15) * 4 + 2, d);
+      this.set("rt", this.rt.join("").split("\r")[0].trim());
+    }
+  }
+
+  set(key, value) {
+    if (this.data[key] !== value) this.changed = true;
+    this.data[key] = value;
+  }
+}
+
+// Spectrum of the demodulated multiplex, 0 to 67 kHz.
+function mpxSpectrum(mpx, rate) {
+  const power = new Float64Array(1024);
+  const frames = Math.floor(mpx.length / 2048);
+  for (let frame = 0; frame < frames; frame++) {
+    const re = new Float64Array(2048), im = new Float64Array(2048);
+    for (let n = 0; n < 2048; n++) re[n] = mpx[frame * 2048 + n] * (0.5 - 0.5 * Math.cos((2 * Math.PI * n) / 2047));
+    fft(re, im);
+    for (let n = 0; n < 1024; n++) power[n] += (re[n] ** 2 + im[n] ** 2) / frames;
+  }
+  return Uint8Array.from({ length: 1024 }, (_, x) => {
+    const bin = Math.round((((x / 1024) * 67000) / rate) * 2048);
+    const db = 10 * Math.log10(power[bin] / 512 ** 2 + 1e-12);
+    return Math.max(0, Math.min(255, ((db + 90) * 255) / 90));
+  });
+}
+
+function packet(type, data) {
+  return Buffer.concat([Buffer.from([type, 0]),
+    Buffer.from(data.buffer, data.byteOffset, data.byteLength)]);
+}
+
+// ---------- Radio ----------
+function connectRadio() {
+  let pending = Buffer.alloc(0);
+  let greeted = false;
+  radio = net.connect(RTL_PORT, RTL_HOST);
+  radio.setTimeout(10000, () => radio.destroy(new Error("timed out")));
+  radio.on("error", (error) => console.log("Radio error:", error.message));
+
+  radio.on("data", (chunk) => {
+    pending = Buffer.concat([pending, chunk]);
+    if (!greeted) {
+      if (pending.length < 12) return;
+      if (pending.toString("latin1", 0, 4) !== "RTL0") {
+        radio.destroy(new Error("not an rtl_tcp server"));
+        return;
+      }
+      state.gains = pending.readUInt32BE(8) || 29;
+      state.gain = Math.min(state.gain, state.gains - 1);
+      pending = pending.subarray(12);
+      greeted = true;
+      dsp = new FM(state.sampleRate);
+      rds = null;
+      command(0x02, state.sampleRate);
+      command(0x01, Math.round(state.frequency * 1e6));
+      applyGain();
+      state.connected = true;
+      broadcast(JSON.stringify(state));
+      console.log("Radio connected.");
+    }
+    while (pending.length >= dsp.block * 2) {
+      const raw = pending.subarray(0, dsp.block * 2);
+      pending = pending.subarray(dsp.block * 2);
+      if (!server.clients.size) continue;
+      const i = new Float32Array(dsp.block), q = new Float32Array(dsp.block);
+      for (let n = 0; n < dsp.block; n++) {
+        i[n] = (raw[2 * n] - 127.5) / 127.5;
+        q[n] = (raw[2 * n + 1] - 127.5) / 127.5;
+      }
+      broadcast(packet(1, dsp.process(i, q)));
+      broadcast(packet(2, spectrum(i, q)));
+      broadcast(packet(3, mpxSpectrum(dsp.mpx, dsp.ifRate)));
+      rds ??= new RDS(dsp.ifRate);
+      rds.process(dsp.mpx);
+      if (rds.changed) {
+        rds.changed = false;
+        broadcast(JSON.stringify({ rds: rds.data }));
+      }
+    }
+  });
+
+  radio.on("close", () => {
+    state.connected = false;
+    broadcast(JSON.stringify(state));
+    console.log("Radio unavailable, retrying in 5 s.");
+    setTimeout(connectRadio, 5000);
+  });
+}
+
+// ---------- Tunnel ----------
+function startTunnel() {
+  tunnel = spawn("cloudflared", ["tunnel", "--url", `http://127.0.0.1:${PORT}`],
+    { stdio: ["ignore", "ignore", "pipe"] });
+  let log = "";
+  tunnel.stderr.on("data", (data) => {
+    log = (log + data).slice(-4000);
+    const match = log.match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/);
+    if (match) {
+      const url = match[0].replace("https://", "wss://");
+      writeConfig(url);
+      console.log("config.js updated:", url);
+      log = "";
+    }
+  });
+  let missing = false;
+  tunnel.on("error", (error) => {
+    missing = error.code === "ENOENT";
+    console.log(missing ? "cloudflared not found. The bridge works on this computer only." : error.message);
+  });
+  tunnel.on("close", () => {
+    writeConfig("");
+    if (!missing) setTimeout(startTunnel, 5000);
+  });
+}
+
+function stop() {
+  if (tunnel) tunnel.kill();
+  writeConfig("");
+  process.exit();
+}
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
+
+web.listen(PORT, "127.0.0.1", () => {
+  console.log(`Open http://localhost:${PORT}`);
+  writeConfig("");
+  connectRadio();
+  startTunnel();
+});
