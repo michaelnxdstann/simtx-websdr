@@ -15,8 +15,18 @@
   .place { font: 18px/24px "Chivo Mono", monospace; }
   .readouts { width: 146px; flex: none; font-family: "Chivo Mono", monospace; }
   label { display: block; font-size: 10px; font-weight: 700; line-height: 15px; }
-  input, select { text-align-last: center; display: block; width: 100%; height: 30px; background: #363636; border: 0; color: #fff;
-          text-align: center; font: 500 19px "Chivo Mono", monospace; margin-bottom: 1px; }
+  input, select {
+    text-align-last: center;
+    display: block;
+    width: 100%;
+    height: 30px;
+    background: #363636;
+    border: 0;
+    color: #fff;
+    text-align: center;
+    font: 500 19px "Chivo Mono", monospace;
+    margin-bottom: 1px;
+  }
   .rds { margin-left: 30px; min-width: 0; flex: 1; font-family: "Chivo Mono", monospace; white-space: nowrap; overflow: hidden; }
   .rds b { font-size: 22px; white-space: pre; }
   .rds div { font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
@@ -31,16 +41,15 @@
   .gain { margin-left: auto; margin-right: 16px; width: 150px; flex: none; font-family: "Chivo Mono", monospace; }
   .gain input { display: inline-block; width: auto; height: auto; margin: 0; vertical-align: middle; }
   .gain input[type=range] { display: block; width: 100%; }
-
-  #chatToggle { margin-right:8px; padding:8px 12px; cursor:pointer; }
-  #chatPanel { position:fixed; right:12px; bottom:12px; width:min(340px,95vw); height:340px; background:#222; border:1px solid #777; z-index:20; display:flex; flex-direction:column; box-shadow:0 4px 20px #0008; }
-  #chatPanel[hidden] { display:none; }
-  #chatHead { padding:8px; background:#444; display:flex; justify-content:space-between; align-items:center; }
-  #chatLog { flex:1; overflow:auto; padding:8px; font-size:14px; overflow-wrap:anywhere; }
-  #chatLog p { margin-bottom:6px; }
-  #chatForm { display:flex; padding:6px; gap:4px; }
-  #chatInput { flex:1; min-width:0; font-size:14px; text-align:left; }
-  #chatForm button,#chatClose { cursor:pointer; }
+  #chatToggle { margin-right: 8px; padding: 8px 12px; cursor: pointer; }
+  #chatPanel { position: fixed; right: 12px; bottom: 12px; width: min(340px, 95vw); height: 340px; background: #222; border: 1px solid #777; z-index: 20; display: flex; flex-direction: column; box-shadow: 0 4px 20px #0008; }
+  #chatPanel[hidden] { display: none; }
+  #chatHead { padding: 8px; background: #444; display: flex; justify-content: space-between; align-items: center; }
+  #chatLog { flex: 1; overflow: auto; padding: 8px; font-size: 14px; overflow-wrap: anywhere; }
+  #chatLog p { margin-bottom: 6px; }
+  #chatForm { display: flex; padding: 6px; gap: 4px; }
+  #chatInput { flex: 1; min-width: 0; font-size: 14px; text-align: left; }
+  #chatForm button, #chatClose { cursor: pointer; }
 </style>
 </head>
 <body>
@@ -51,7 +60,10 @@
       <h1>Budapest Receiver</h1>
       <p class="place">Budapest, Hungary</p>
     </div>
-    <div class="rds"><b id="ps"></b> <small id="pi"></small><div id="rt"></div></div>
+    <div class="rds">
+      <b id="ps"></b> <small id="pi"></small>
+      <div id="rt"></div>
+    </div>
     <div class="gain">
       <label><input type="checkbox" id="agc" checked> RTL-AGC</label>
       <label for="gain">Gain <span id="gainText">auto</span></label>
@@ -61,22 +73,41 @@
     <button id="mpxButton">View MPX</button>
     <div class="readouts">
       <label for="rate">Sample Rate</label>
-      <select id="rate"><option value="250000">250 kHz</option><option value="1024000" selected>1024 kHz</option><option value="1200000">1200 kHz</option><option value="1800000">1800 kHz</option><option value="2048000">2048 kHz</option><option value="2400000">2400 kHz</option></select>
+      <select id="rate">
+        <option value="250000">250 kHz</option>
+        <option value="1024000" selected>1024 kHz</option>
+        <option value="1200000">1200 kHz</option>
+        <option value="1800000">1800 kHz</option>
+        <option value="2048000">2048 kHz</option>
+        <option value="2400000">2400 kHz</option>
+      </select>
       <label for="freq">Frequency</label>
       <input id="freq" value="99.7" inputmode="decimal" autocomplete="off">
     </div>
   </header>
+
   <div id="chatPanel" hidden>
-    <div id="chatHead"><span id="chatName">Chat</span><button id="chatClose">✕</button></div>
+    <div id="chatHead">
+      <span id="chatName">Chat</span>
+      <button id="chatClose">✕</button>
+    </div>
     <div id="chatLog" role="log" aria-live="polite"></div>
-    <form id="chatForm"><input id="chatInput" maxlength="300" placeholder="Message…" autocomplete="off"><button>Send</button></form>
+    <form id="chatForm">
+      <input id="chatInput" maxlength="300" placeholder="Message…" autocomplete="off">
+      <button>Send</button>
+    </form>
   </div>
+
   <div class="toolbar"></div>
 
   <div id="mpxWindow" hidden>
-    <div id="mpxBar">MPX (0–67 kHz) <button id="mpxClose" aria-label="Close">✕</button></div>
+    <div id="mpxBar">
+      MPX (0–67 kHz)
+      <button id="mpxClose" aria-label="Close">✕</button>
+    </div>
     <canvas id="mpx" width="1024" height="220"></canvas>
   </div>
+
   <canvas class="screen" width="1024" height="500"></canvas>
 </main>
 
@@ -84,177 +115,333 @@
 <script>
   const rate = document.getElementById("rate");
   const freq = document.getElementById("freq");
-  let ws;
-  const chatPanel=document.getElementById("chatPanel"), chatLog=document.getElementById("chatLog"), chatInput=document.getElementById("chatInput");
-  document.getElementById("chatToggle").onclick=()=>{chatPanel.hidden=!chatPanel.hidden;if(!chatPanel.hidden)chatInput.focus();};
-  document.getElementById("chatClose").onclick=()=>chatPanel.hidden=true;
-  document.getElementById("chatForm").onsubmit=(e)=>{e.preventDefault();const text=chatInput.value.trim();if(text&&ws&&ws.readyState===WebSocket.OPEN){ws.send(JSON.stringify({chat:text}));chatInput.value="";}};
-  function addChat(name,text){const p=document.createElement("p"),b=document.createElement("b");b.textContent=name+": ";p.append(b,document.createTextNode(text));chatLog.append(p);while(chatLog.children.length>100)chatLog.firstChild.remove();chatLog.scrollTop=chatLog.scrollHeight;}
+  const agc = document.getElementById("agc");
+  const gain = document.getElementById("gain");
+  const chatPanel = document.getElementById("chatPanel");
+  const chatLog = document.getElementById("chatLog");
+  const chatInput = document.getElementById("chatInput");
 
+  let ws = null;
+  let reconnectTimer = null;
+
+  function send(data) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(data));
+    }
+  }
+
+  // ---------- Chat ----------
+
+  document.getElementById("chatToggle").onclick = () => {
+    chatPanel.hidden = !chatPanel.hidden;
+    if (!chatPanel.hidden) chatInput.focus();
+  };
+
+  document.getElementById("chatClose").onclick = () => {
+    chatPanel.hidden = true;
+  };
+
+  document.getElementById("chatForm").onsubmit = e => {
+    e.preventDefault();
+    const text = chatInput.value.trim();
+
+    if (text && ws && ws.readyState === WebSocket.OPEN) {
+      send({ chat: text });
+      chatInput.value = "";
+    }
+  };
+
+  function addChat(name, text) {
+    const p = document.createElement("p");
+    const b = document.createElement("b");
+
+    b.textContent = name + ": ";
+    p.append(b, document.createTextNode(text));
+    chatLog.append(p);
+
+    while (chatLog.children.length > 100) {
+      chatLog.firstChild.remove();
+    }
+
+    chatLog.scrollTop = chatLog.scrollHeight;
+  }
+
+  // ---------- WebSocket connection ----------
+
+  function getBridgeUrl() {
+    const local =
+      location.hostname === "localhost" ||
+      location.hostname === "127.0.0.1";
+
+    if (local) {
+      return (location.protocol === "https:" ? "wss://" : "ws://")
+        + location.host;
+    }
+
+    return window.BRIDGE_URL || "";
+  }
 
   function reconnect() {
-    const script = document.createElement("script");
-    script.src = "config.js?" + Date.now();
-    script.onload = script.onerror = () => { script.remove(); connect(); };
-    document.body.appendChild(script);
+    clearTimeout(reconnectTimer);
+
+    reconnectTimer = setTimeout(() => {
+      const script = document.createElement("script");
+      script.src = "config.js?" + Date.now();
+
+      script.onload = script.onerror = () => {
+        script.remove();
+        connect();
+      };
+
+      document.body.appendChild(script);
+    }, 3000);
   }
 
   function connect() {
-    // Without a tunnel link, try a bridge on this computer.
-    ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host);
+    if (ws && (
+      ws.readyState === WebSocket.OPEN ||
+      ws.readyState === WebSocket.CONNECTING
+    )) return;
+
+    const url = getBridgeUrl();
+
+    if (!url) {
+      console.error("No Cloudflare tunnel URL in config.js");
+      reconnect();
+      return;
+    }
+
+    console.log("Connecting to bridge:", url);
+
+    try {
+      ws = new WebSocket(url);
+    } catch (error) {
+      console.error("Invalid bridge URL:", error);
+      reconnect();
+      return;
+    }
+
     ws.binaryType = "arraybuffer";
-    ws.onmessage = (event) => {
+
+    ws.onopen = () => {
+      console.log("Bridge connected");
+    };
+
+    ws.onmessage = event => {
       if (typeof event.data !== "string") {
-        const type = new Uint8Array(event.data)[0], body = event.data.slice(2);
-        if (type === 1) playAudio(new Int16Array(body));
-        else if (type === 2) drawRow(new Uint8Array(body));
-        else drawMpx(new Uint8Array(body));
+        const type = new Uint8Array(event.data)[0];
+        const body = event.data.slice(2);
+
+        if (type === 1) {
+          playAudio(new Int16Array(body));
+        } else if (type === 2) {
+          drawRow(new Uint8Array(body));
+        } else if (type === 3) {
+          drawMpx(new Uint8Array(body));
+        }
+
         return;
       }
-      const state = JSON.parse(event.data);
-      if (state.chatName) { document.getElementById("chatName").textContent="Chat — "+state.chatName; return; }
-      if (state.chat) { addChat(state.chat.name,state.chat.text); return; }
+
+      let state;
+
+      try {
+        state = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+
+      if (state.chatName) {
+        document.getElementById("chatName").textContent =
+          "Chat — " + state.chatName;
+        return;
+      }
+
+      if (state.chat) {
+        addChat(state.chat.name, state.chat.text);
+        return;
+      }
+
       if (state.rds) {
-        for (const key of ["ps", "pi", "rt"]) document.getElementById(key).textContent = state.rds[key];
+        for (const key of ["ps", "pi", "rt"]) {
+          document.getElementById(key).textContent =
+            state.rds[key] || "";
+        }
         return;
       }
+
       if (!state.sampleRate) return;
+
       rate.value = state.sampleRate;
       agc.checked = state.agc;
       gain.max = state.gains - 1;
       gain.value = state.gain;
       showGain();
-      if (document.activeElement !== freq) freq.value = state.frequency;
+
+      if (document.activeElement !== freq) {
+        freq.value = state.frequency;
+      }
+
+      if (!state.connected) {
+        console.log("Waiting for radio connection");
+      }
     };
+
+    ws.onerror = error => {
+      console.error("Bridge WebSocket error:", error);
+    };
+
     ws.onclose = () => {
-      setTimeout(reconnect, 3000);
+      console.log("Bridge disconnected. Reconnecting...");
+      ws = null;
+      nextTime = 0;
+      reconnect();
     };
   }
 
-  const agc = document.getElementById("agc");
-  const gain = document.getElementById("gain");
-  // Gain steps (dB) of the common R820T tuner.
-  const R820T = [0, 0.9, 1.4, 2.7, 3.7, 7.7, 8.7, 12.5, 14.4, 15.7, 16.6, 19.7, 20.7, 22.9, 25.4, 28,
-    29.7, 32.8, 33.8, 36.4, 37.2, 38.6, 40.2, 42.1, 43.4, 43.9, 44.5, 48, 49.6];
+  // ---------- Gain ----------
+
+  const R820T = [
+    0, 0.9, 1.4, 2.7, 3.7, 7.7, 8.7, 12.5,
+    14.4, 15.7, 16.6, 19.7, 20.7, 22.9, 25.4, 28,
+    29.7, 32.8, 33.8, 36.4, 37.2, 38.6, 40.2, 42.1,
+    43.4, 43.9, 44.5, 48, 49.6
+  ];
+
   function showGain() {
     gain.disabled = agc.checked;
-    document.getElementById("gainText").textContent = agc.checked ? "auto"
-      : Number(gain.max) === 28 ? R820T[gain.value] + " dB" : "step " + gain.value;
+
+    document.getElementById("gainText").textContent =
+      agc.checked ? "auto"
+      : Number(gain.max) === 28
+        ? R820T[gain.value] + " dB"
+        : "step " + gain.value;
   }
+
   function sendGain() {
     showGain();
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ agc: agc.checked, gain: Number(gain.value) }));
+    send({
+      agc: agc.checked,
+      gain: Number(gain.value)
+    });
   }
+
   agc.addEventListener("change", sendGain);
   gain.addEventListener("input", sendGain);
 
   rate.addEventListener("change", () => {
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ sampleRate: Number(rate.value) }));
+    send({ sampleRate: Number(rate.value) });
   });
 
-  freq.addEventListener("keydown", (event) => {
+  // ---------- Frequency ----------
+
+  freq.addEventListener("keydown", event => {
     if (event.key !== "Enter") return;
+
     const value = Number(freq.value);
-    if (value > 0 && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ frequency: value }));
+
+    if (value >= 24 && value <= 1700) {
+      send({ frequency: value });
       freq.blur();
     }
   });
 
-  // Audio is always on. A browser that blocks autoplay releases it on the first click or key press.
+  let wheelTarget = 0;
+  let wheelTime = 0;
+
+  document.addEventListener("wheel", event => {
+    if (
+      event.target.closest(
+        "input, select, button, #chatPanel, #mpxWindow"
+      ) ||
+      event.ctrlKey ||
+      !event.deltaY
+    ) return;
+
+    event.preventDefault();
+
+    const now = Date.now();
+    if (now - wheelTime < 60) return;
+
+    const from = now - wheelTime < 600
+      ? wheelTarget
+      : Number(freq.value) || 99.7;
+
+    wheelTime = now;
+
+    wheelTarget = Math.round(
+      (from + (event.deltaY < 0 ? 0.1 : -0.1)) * 100
+    ) / 100;
+
+    wheelTarget = Math.max(24, Math.min(1700, wheelTarget));
+
+    freq.blur();
+    freq.value = wheelTarget;
+
+    send({ frequency: wheelTarget });
+  }, { passive: false });
+
+  // ---------- Audio ----------
+
   const audio = new AudioContext({ sampleRate: 48000 });
   let nextTime = 0;
-  const unlock = () => { if (audio.state !== "running") audio.resume(); };
+
+  const unlock = () => {
+    if (audio.state !== "running") {
+      audio.resume().catch(console.error);
+    }
+  };
+
   document.addEventListener("pointerdown", unlock);
   document.addEventListener("keydown", unlock);
 
   function playAudio(samples) {
     if (audio.state !== "running") return;
+
     const buffer = audio.createBuffer(1, samples.length, 48000);
-    buffer.getChannelData(0).set(Float32Array.from(samples, (v) => v / 32768));
+
+    buffer.getChannelData(0).set(
+      Float32Array.from(samples, v => v / 32768)
+    );
+
     const source = audio.createBufferSource();
     source.buffer = buffer;
     source.connect(audio.destination);
-    // Keep a small buffer; reset it after a gap or if delay builds up.
+
     const now = audio.currentTime;
-    if (nextTime < now || nextTime > now + 1) nextTime = now + 0.25;
+
+    if (nextTime < now || nextTime > now + 1) {
+      nextTime = now + 0.25;
+    }
+
     source.start(nextTime);
     nextTime += buffer.duration;
   }
+
+  // ---------- Waterfall ----------
 
   const waterfall = document.querySelector(".screen");
   const pen = waterfall.getContext("2d");
   const row = pen.createImageData(1024, 1);
 
-  // Waterfall colours (teejeez), from weak signal to strong signal.
-  const colors = ["#000000", "#0000FF", "#00FFFF", "#00FF00", "#FFFF00", "#FF0000", "#FF00FF", "#FFFFFF"]
-    .map((c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)));
+  const colors = [
+    "#000000", "#0000FF", "#00FFFF", "#00FF00",
+    "#FFFF00", "#FF0000", "#FF00FF", "#FFFFFF"
+  ].map(c =>
+    [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16))
+  );
+
   const palette = Array.from({ length: 256 }, (_, v) => {
     const p = (v / 255) * (colors.length - 1);
     const n = Math.min(Math.floor(p), colors.length - 2);
-    return [...colors[n].map((c, k) => c + (colors[n + 1][k] - c) * (p - n)), 255];
+
+    return [
+      ...colors[n].map((c, k) =>
+        c + (colors[n + 1][k] - c) * (p - n)
+      ),
+      255
+    ];
   });
-
-  // Mouse wheel tunes in fixed 100 kHz steps.
-  let wheelTarget = 0, wheelTime = 0;
-  document.addEventListener("wheel", (event) => {
-    if (event.target.closest("input, select, button, #chatPanel, #mpxWindow") || event.ctrlKey || !event.deltaY) return; // leave browser zoom alone
-    event.preventDefault();
-    const now = Date.now();
-    if (now - wheelTime < 60) return;
-    const from = now - wheelTime < 600 ? wheelTarget : Number(freq.value) || 99.7;
-    wheelTime = now;
-    wheelTarget = Math.round((from + (event.deltaY < 0 ? 0.1 : -0.1)) * 100) / 100;
-    freq.blur();
-    wheelTarget=Math.max(24,Math.min(1700,wheelTarget));
-    freq.value = wheelTarget;
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ frequency: wheelTarget }));
-  }, { passive: false });
-
-  const mpx = document.getElementById("mpx");
-  const mpxWindow = document.getElementById("mpxWindow");
-  const mpxBar = document.getElementById("mpxBar");
-  const mpxButton = document.getElementById("mpxButton");
-  function showMpx(show) {
-    mpxWindow.hidden = !show;
-    mpxButton.textContent = show ? "Hide MPX" : "View MPX";
-  }
-  mpxButton.addEventListener("click", () => showMpx(mpxWindow.hidden));
-  document.getElementById("mpxClose").addEventListener("click", () => showMpx(false));
-
-  // Drag the window by its title bar, keeping it on screen.
-  let grab = null;
-  mpxBar.addEventListener("pointerdown", (event) => {
-    if (event.target.id === "mpxClose") return;
-    grab = { x: event.clientX - mpxWindow.offsetLeft, y: event.clientY - mpxWindow.offsetTop };
-    mpxBar.setPointerCapture(event.pointerId);
-  });
-  mpxBar.addEventListener("pointermove", (event) => {
-    if (!grab) return;
-    const clamp = (v, max) => Math.max(0, Math.min(v, max));
-    mpxWindow.style.left = clamp(event.clientX - grab.x, innerWidth - mpxWindow.offsetWidth) + "px";
-    mpxWindow.style.top = clamp(event.clientY - grab.y, innerHeight - mpxWindow.offsetHeight) + "px";
-  });
-  mpxBar.addEventListener("lostpointercapture", () => grab = null);
-
-  function drawMpx(bins) {
-    if (mpxWindow.hidden) return;
-    const g = mpx.getContext("2d");
-    g.clearRect(0, 0, 1024, 220);
-    g.font = '12px "Chivo Mono", monospace';
-    g.textAlign = "center";
-    for (const [khz, name] of [[19, "Pilot 19k"], [38, "Stereo 38k"], [57, "RDS 57k"]]) {
-      const x = (khz / 67) * 1024;
-      g.fillStyle = "#444";
-      g.fillRect(x, 20, 1, 200);
-      g.fillStyle = "#ffd400";
-      g.fillText(name, x, 14);
-    }
-    g.strokeStyle = "#5ce1ff";
-    g.beginPath();
-    bins.forEach((v, x) => g.lineTo(x, 218 - (v / 255) * 190));
-    g.stroke();
-  }
 
   function drawRow(bins) {
     bins.forEach((v, i) => row.data.set(palette[v], i * 4));
@@ -262,51 +449,168 @@
     pen.putImageData(row, 0, 0);
   }
 
-  connect();
-</script>
-<script>
+  // ---------- MPX window ----------
+
+  const mpx = document.getElementById("mpx");
+  const mpxWindow = document.getElementById("mpxWindow");
+  const mpxBar = document.getElementById("mpxBar");
+  const mpxButton = document.getElementById("mpxButton");
+
+  function showMpx(show) {
+    mpxWindow.hidden = !show;
+    mpxButton.textContent = show ? "Hide MPX" : "View MPX";
+  }
+
+  mpxButton.addEventListener("click", () => {
+    showMpx(mpxWindow.hidden);
+  });
+
+  document.getElementById("mpxClose").addEventListener(
+    "click", () => showMpx(false)
+  );
+
+  let grab = null;
+
+  mpxBar.addEventListener("pointerdown", event => {
+    if (event.target.id === "mpxClose") return;
+
+    grab = {
+      x: event.clientX - mpxWindow.offsetLeft,
+      y: event.clientY - mpxWindow.offsetTop
+    };
+
+    mpxBar.setPointerCapture(event.pointerId);
+  });
+
+  mpxBar.addEventListener("pointermove", event => {
+    if (!grab) return;
+
+    const clamp = (v, max) => Math.max(0, Math.min(v, max));
+
+    mpxWindow.style.left = clamp(
+      event.clientX - grab.x,
+      innerWidth - mpxWindow.offsetWidth
+    ) + "px";
+
+    mpxWindow.style.top = clamp(
+      event.clientY - grab.y,
+      innerHeight - mpxWindow.offsetHeight
+    ) + "px";
+  });
+
+  mpxBar.addEventListener("lostpointercapture", () => {
+    grab = null;
+  });
+
+  function drawMpx(bins) {
+    if (mpxWindow.hidden) return;
+
+    const g = mpx.getContext("2d");
+    g.clearRect(0, 0, 1024, 220);
+    g.font = '12px "Chivo Mono", monospace';
+    g.textAlign = "center";
+
+    for (const [khz, name] of [
+      [19, "Pilot 19k"],
+      [38, "Stereo 38k"],
+      [57, "RDS 57k"]
+    ]) {
+      const x = (khz / 67) * 1024;
+
+      g.fillStyle = "#444";
+      g.fillRect(x, 20, 1, 200);
+      g.fillStyle = "#ffd400";
+      g.fillText(name, x, 14);
+    }
+
+    g.strokeStyle = "#5ce1ff";
+    g.beginPath();
+
+    bins.forEach((v, x) => {
+      g.lineTo(x, 218 - (v / 255) * 190);
+    });
+
+    g.stroke();
+  }
+
+  // ---------- Frequency scale ----------
+
   const scale = document.createElement("canvas");
-  scale.style.cssText = "display:block;width:100%;height:100%;cursor:pointer";
+  scale.style.cssText =
+    "display:block;width:100%;height:100%;cursor:pointer";
+
   document.querySelector(".toolbar").appendChild(scale);
+
   let center = 99.7;
-  const span = () => (Number(rate.value) || 1024000) / 1e6; // MHz
+  const span = () => (Number(rate.value) || 1024000) / 1e6;
 
   function drawScale() {
-    if (document.activeElement !== freq) center = Number(freq.value) || center;
-    const w = scale.clientWidth, h = scale.clientHeight, dpr = window.devicePixelRatio || 1;
+    if (document.activeElement !== freq) {
+      center = Number(freq.value) || center;
+    }
+
+    const w = scale.clientWidth;
+    const h = scale.clientHeight;
+    const dpr = window.devicePixelRatio || 1;
+
     scale.width = w * dpr;
     scale.height = h * dpr;
+
     const g = scale.getContext("2d");
     g.scale(dpr, dpr);
     g.fillStyle = g.strokeStyle = "#fff";
     g.font = '12px "Chivo Mono", monospace';
     g.textAlign = "center";
 
-    const major = [0.1, 0.2, 0.5, 1].find((m) => (m / span()) * w >= 60) || 1;
-    const minor = major / 5, low = center - span() / 2;
+    const major = [0.1, 0.2, 0.5, 1].find(
+      m => (m / span()) * w >= 60
+    ) || 1;
+
+    const minor = major / 5;
+    const low = center - span() / 2;
+
     g.beginPath();
-    for (let i = Math.ceil(low / minor); i * minor <= low + span(); i++) {
+
+    for (
+      let i = Math.ceil(low / minor);
+      i * minor <= low + span();
+      i++
+    ) {
       const x = ((i * minor - low) / span()) * w;
+
       g.moveTo(x, h);
       g.lineTo(x, h - (i % 5 ? 7 : 14));
-      if (i % 5 === 0) g.fillText((i * minor).toFixed(1), x, 18);
+
+      if (i % 5 === 0) {
+        g.fillText((i * minor).toFixed(1), x, 18);
+      }
     }
+
     g.stroke();
     g.fillStyle = "#ffd400";
     g.fillRect(w / 2 - 1, 22, 2, h - 22);
   }
 
   function tune(event) {
-    const value = Number((center + (event.offsetX / event.currentTarget.clientWidth - 0.5) * span()).toFixed(2));
+    const rect = event.currentTarget.getBoundingClientRect();
+    const position = (event.clientX - rect.left) / rect.width;
+
+    const value = Number(
+      (center + (position - 0.5) * span()).toFixed(2)
+    );
+
     if (value < 24 || value > 1700) return;
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ frequency: value }));
-    else freq.value = value;
+
+    freq.value = value;
+    send({ frequency: value });
   }
+
   scale.addEventListener("click", tune);
   waterfall.addEventListener("click", tune);
 
   setInterval(drawScale, 250);
   drawScale();
+  connect();
 </script>
 </body>
 </html>
