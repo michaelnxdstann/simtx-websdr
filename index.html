@@ -31,6 +31,16 @@
   .gain { margin-left: auto; margin-right: 16px; width: 150px; flex: none; font-family: "Chivo Mono", monospace; }
   .gain input { display: inline-block; width: auto; height: auto; margin: 0; vertical-align: middle; }
   .gain input[type=range] { display: block; width: 100%; }
+
+  #chatToggle { margin-right:8px; padding:8px 12px; cursor:pointer; }
+  #chatPanel { position:fixed; right:12px; bottom:12px; width:min(340px,95vw); height:340px; background:#222; border:1px solid #777; z-index:20; display:flex; flex-direction:column; box-shadow:0 4px 20px #0008; }
+  #chatPanel[hidden] { display:none; }
+  #chatHead { padding:8px; background:#444; display:flex; justify-content:space-between; align-items:center; }
+  #chatLog { flex:1; overflow:auto; padding:8px; font-size:14px; overflow-wrap:anywhere; }
+  #chatLog p { margin-bottom:6px; }
+  #chatForm { display:flex; padding:6px; gap:4px; }
+  #chatInput { flex:1; min-width:0; font-size:14px; text-align:left; }
+  #chatForm button,#chatClose { cursor:pointer; }
 </style>
 </head>
 <body>
@@ -47,6 +57,7 @@
       <label for="gain">Gain <span id="gainText">auto</span></label>
       <input type="range" id="gain" min="0" max="28" value="20" disabled>
     </div>
+    <button id="chatToggle">Chat</button>
     <button id="mpxButton">View MPX</button>
     <div class="readouts">
       <label for="rate">Sample Rate</label>
@@ -55,6 +66,11 @@
       <input id="freq" value="99.7" inputmode="decimal" autocomplete="off">
     </div>
   </header>
+  <div id="chatPanel" hidden>
+    <div id="chatHead"><span id="chatName">Chat</span><button id="chatClose">✕</button></div>
+    <div id="chatLog" role="log" aria-live="polite"></div>
+    <form id="chatForm"><input id="chatInput" maxlength="300" placeholder="Message…" autocomplete="off"><button>Send</button></form>
+  </div>
   <div class="toolbar"></div>
 
   <div id="mpxWindow" hidden>
@@ -69,6 +85,12 @@
   const rate = document.getElementById("rate");
   const freq = document.getElementById("freq");
   let ws;
+  const chatPanel=document.getElementById("chatPanel"), chatLog=document.getElementById("chatLog"), chatInput=document.getElementById("chatInput");
+  document.getElementById("chatToggle").onclick=()=>{chatPanel.hidden=!chatPanel.hidden;if(!chatPanel.hidden)chatInput.focus();};
+  document.getElementById("chatClose").onclick=()=>chatPanel.hidden=true;
+  document.getElementById("chatForm").onsubmit=(e)=>{e.preventDefault();const text=chatInput.value.trim();if(text&&ws&&ws.readyState===WebSocket.OPEN){ws.send(JSON.stringify({chat:text}));chatInput.value="";}};
+  function addChat(name,text){const p=document.createElement("p"),b=document.createElement("b");b.textContent=name+": ";p.append(b,document.createTextNode(text));chatLog.append(p);while(chatLog.children.length>100)chatLog.firstChild.remove();chatLog.scrollTop=chatLog.scrollHeight;}
+
 
   function reconnect() {
     const script = document.createElement("script");
@@ -79,7 +101,7 @@
 
   function connect() {
     // Without a tunnel link, try a bridge on this computer.
-    ws = new WebSocket(window.BRIDGE_URL || "ws://127.0.0.1:8080");
+    ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host);
     ws.binaryType = "arraybuffer";
     ws.onmessage = (event) => {
       if (typeof event.data !== "string") {
@@ -90,10 +112,13 @@
         return;
       }
       const state = JSON.parse(event.data);
+      if (state.chatName) { document.getElementById("chatName").textContent="Chat — "+state.chatName; return; }
+      if (state.chat) { addChat(state.chat.name,state.chat.text); return; }
       if (state.rds) {
         for (const key of ["ps", "pi", "rt"]) document.getElementById(key).textContent = state.rds[key];
         return;
       }
+      if (!state.sampleRate) return;
       rate.value = state.sampleRate;
       agc.checked = state.agc;
       gain.max = state.gains - 1;
@@ -173,7 +198,7 @@
   // Mouse wheel tunes in fixed 100 kHz steps.
   let wheelTarget = 0, wheelTime = 0;
   document.addEventListener("wheel", (event) => {
-    if (event.ctrlKey || !event.deltaY) return; // leave browser zoom alone
+    if (event.target.closest("input, select, button, #chatPanel, #mpxWindow") || event.ctrlKey || !event.deltaY) return; // leave browser zoom alone
     event.preventDefault();
     const now = Date.now();
     if (now - wheelTime < 60) return;
@@ -181,6 +206,7 @@
     wheelTime = now;
     wheelTarget = Math.round((from + (event.deltaY < 0 ? 0.1 : -0.1)) * 100) / 100;
     freq.blur();
+    wheelTarget=Math.max(24,Math.min(1700,wheelTarget));
     freq.value = wheelTarget;
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ frequency: wheelTarget }));
   }, { passive: false });
@@ -272,7 +298,8 @@
 
   function tune(event) {
     const value = Number((center + (event.offsetX / event.currentTarget.clientWidth - 0.5) * span()).toFixed(2));
-    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ frequency: value }));
+    if (value < 24 || value > 1700) return;
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ frequency: value }));
     else freq.value = value;
   }
   scale.addEventListener("click", tune);
