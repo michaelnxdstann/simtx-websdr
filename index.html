@@ -4,613 +4,895 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Budapest Receiver</title>
+
 <link href="https://fonts.googleapis.com/css2?family=Chivo+Mono:wght@400;500;700&family=Open+Sans:wght@400;600&display=swap" rel="stylesheet">
+
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: #181818; color: #fff; font-family: "Open Sans", sans-serif; }
-  main { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
-  header { height: 99px; flex: none; background: #1e1e1e; display: flex; align-items: center; padding: 0 10px 0 14px; }
-  .logo { width: 65px; height: 65px; flex: none; margin-right: 13px; }
-  h1 { font-size: 22px; font-weight: 400; line-height: 28px; }
-  .place { font: 18px/24px "Chivo Mono", monospace; }
-  .readouts { width: 146px; flex: none; font-family: "Chivo Mono", monospace; }
-  label { display: block; font-size: 10px; font-weight: 700; line-height: 15px; }
-  input, select {
-    text-align-last: center;
-    display: block;
-    width: 100%;
-    height: 30px;
-    background: #363636;
-    border: 0;
-    color: #fff;
-    text-align: center;
-    font: 500 19px "Chivo Mono", monospace;
-    margin-bottom: 1px;
-  }
-  .rds { margin-left: 30px; min-width: 0; flex: 1; font-family: "Chivo Mono", monospace; white-space: nowrap; overflow: hidden; }
-  .rds b { font-size: 22px; white-space: pre; }
-  .rds div { font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
-  #mpxButton { flex: none; margin-right: 16px; padding: 8px 14px; font: 600 13px "Open Sans", sans-serif; cursor: pointer; }
-  #mpxWindow { position: fixed; left: 40px; top: 180px; width: min(640px, 100vw); background: #101418; border: 1px solid #777; box-shadow: 0 6px 20px #0008; z-index: 10; }
-  #mpxWindow[hidden] { display: none; }
-  #mpxBar { display: flex; justify-content: space-between; align-items: center; padding: 4px 8px; background: #333; font: 600 13px "Open Sans", sans-serif; cursor: move; user-select: none; touch-action: none; }
-  #mpxClose { background: none; border: 0; color: #fff; cursor: pointer; font-size: 14px; }
-  #mpx { display: block; width: 100%; height: 220px; }
-  .toolbar { height: 41px; flex: none; background: linear-gradient(#777, #444); }
-  .screen { display: block; width: 100%; flex: 1; min-height: 0; cursor: pointer; background: url("assets/background.png") center / 100% 100%, url("background.png") center / 100% 100%; }
-  .gain { margin-left: auto; margin-right: 16px; width: 150px; flex: none; font-family: "Chivo Mono", monospace; }
-  .gain input { display: inline-block; width: auto; height: auto; margin: 0; vertical-align: middle; }
-  .gain input[type=range] { display: block; width: 100%; }
-  #chatToggle { margin-right: 8px; padding: 8px 12px; cursor: pointer; }
-  #chatPanel { position: fixed; right: 12px; bottom: 12px; width: min(340px, 95vw); height: 340px; background: #222; border: 1px solid #777; z-index: 20; display: flex; flex-direction: column; box-shadow: 0 4px 20px #0008; }
-  #chatPanel[hidden] { display: none; }
-  #chatHead { padding: 8px; background: #444; display: flex; justify-content: space-between; align-items: center; }
-  #chatLog { flex: 1; overflow: auto; padding: 8px; font-size: 14px; overflow-wrap: anywhere; }
-  #chatLog p { margin-bottom: 6px; }
-  #chatForm { display: flex; padding: 6px; gap: 4px; }
-  #chatInput { flex: 1; min-width: 0; font-size: 14px; text-align: left; }
-  #chatForm button, #chatClose { cursor: pointer; }
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: #181818;
+  color: white;
+  font-family: "Open Sans", sans-serif;
+}
+
+main {
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+header {
+  height: 99px;
+  flex: none;
+  background: #1e1e1e;
+  display: flex;
+  align-items: center;
+  padding: 0 10px 0 14px;
+}
+
+.logo {
+  width: 65px;
+  height: 65px;
+  margin-right: 13px;
+  flex: none;
+}
+
+h1 {
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 28px;
+}
+
+.place {
+  font: 18px/24px "Chivo Mono", monospace;
+}
+
+.rds {
+  margin-left: 30px;
+  min-width: 0;
+  flex: 1;
+  font-family: "Chivo Mono", monospace;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.rds b {
+  font-size: 22px;
+  white-space: pre;
+}
+
+.rds div {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button {
+  cursor: pointer;
+  font: 600 13px "Open Sans", sans-serif;
+  padding: 8px 12px;
+}
+
+#recordButton, #chatToggle, #mpxButton {
+  flex: none;
+  margin-right: 8px;
+}
+
+#recordButton.recording {
+  background: #c62828;
+  color: white;
+}
+
+.readouts {
+  width: 146px;
+  flex: none;
+  font-family: "Chivo Mono", monospace;
+}
+
+label {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+}
+
+input, select {
+  display: block;
+  width: 100%;
+  height: 30px;
+  background: #363636;
+  border: 0;
+  color: white;
+  text-align: center;
+  text-align-last: center;
+  font: 500 19px "Chivo Mono", monospace;
+  margin-bottom: 1px;
+}
+
+.toolbar {
+  height: 41px;
+  flex: none;
+  background: linear-gradient(#777, #444);
+}
+
+.screen {
+  display: block;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  cursor: pointer;
+  background: url("assets/background.png") center / 100% 100%;
+}
+
+/* CHAT */
+
+#chatPanel {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  width: min(340px, 95vw);
+  height: 340px;
+  background: #222;
+  border: 1px solid #777;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 4px 20px #0008;
+}
+
+#chatPanel[hidden] {
+  display: none;
+}
+
+#chatHead {
+  padding: 8px;
+  background: #444;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+#chatLog {
+  flex: 1;
+  overflow: auto;
+  padding: 8px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+#chatLog p {
+  margin-bottom: 6px;
+}
+
+#chatForm {
+  display: flex;
+  padding: 6px;
+  gap: 4px;
+}
+
+#chatInput {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  text-align: left;
+  text-align-last: left;
+}
+
+/* MPX */
+
+#mpxWindow {
+  position: fixed;
+  left: 40px;
+  top: 180px;
+  width: min(640px, 95vw);
+  background: #101418;
+  border: 1px solid #777;
+  box-shadow: 0 6px 20px #0008;
+  z-index: 10;
+}
+
+#mpxWindow[hidden] {
+  display: none;
+}
+
+#mpxBar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 8px;
+  background: #333;
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+
+#mpxClose {
+  background: none;
+  border: 0;
+  color: white;
+}
+
+#mpx {
+  display: block;
+  width: 100%;
+  height: 220px;
+}
 </style>
 </head>
+
 <body>
 <main>
-  <header>
-    <img class="logo" src="assets/BDP.png" onerror="this.onerror=null;this.src='BDP.png'" alt="BDP">
-    <div>
-      <h1>Budapest Receiver</h1>
-      <p class="place">Budapest, Hungary</p>
-    </div>
-    <div class="rds">
-      <b id="ps"></b> <small id="pi"></small>
-      <div id="rt"></div>
-    </div>
-    <div class="gain">
-      <label><input type="checkbox" id="agc" checked> RTL-AGC</label>
-      <label for="gain">Gain <span id="gainText">auto</span></label>
-      <input type="range" id="gain" min="0" max="28" value="20" disabled>
-    </div>
-    <button id="chatToggle">Chat</button>
-    <button id="mpxButton">View MPX</button>
-    <div class="readouts">
-      <label for="rate">Sample Rate</label>
-      <select id="rate">
-        <option value="250000">250 kHz</option>
-        <option value="1024000" selected>1024 kHz</option>
-        <option value="1200000">1200 kHz</option>
-        <option value="1800000">1800 kHz</option>
-        <option value="2048000">2048 kHz</option>
-        <option value="2400000">2400 kHz</option>
-      </select>
-      <label for="freq">Frequency</label>
-      <input id="freq" value="99.7" inputmode="decimal" autocomplete="off">
-    </div>
-  </header>
 
-  <div id="chatPanel" hidden>
-    <div id="chatHead">
-      <span id="chatName">Chat</span>
-      <button id="chatClose">✕</button>
-    </div>
-    <div id="chatLog" role="log" aria-live="polite"></div>
-    <form id="chatForm">
-      <input id="chatInput" maxlength="300" placeholder="Message…" autocomplete="off">
-      <button>Send</button>
-    </form>
+<header>
+  <img class="logo" src="assets/BDP.png" alt="BDP">
+
+  <div>
+    <h1>Budapest Receiver</h1>
+    <p class="place">Budapest, Hungary</p>
   </div>
 
-  <div class="toolbar"></div>
-
-  <div id="mpxWindow" hidden>
-    <div id="mpxBar">
-      MPX (0–67 kHz)
-      <button id="mpxClose" aria-label="Close">✕</button>
-    </div>
-    <canvas id="mpx" width="1024" height="220"></canvas>
+  <div class="rds">
+    <b id="ps"></b> <small id="pi"></small>
+    <div id="rt"></div>
   </div>
 
-  <canvas class="screen" width="1024" height="500"></canvas>
+  <button id="recordButton">● Record</button>
+  <button id="chatToggle">Chat</button>
+  <button id="mpxButton">View MPX</button>
+
+  <div class="readouts">
+    <label for="rate">Sample Rate</label>
+
+    <select id="rate">
+      <option value="250000">250 kHz</option>
+      <option value="1024000" selected>1024 kHz</option>
+      <option value="1200000">1200 kHz</option>
+      <option value="1800000">1800 kHz</option>
+      <option value="2048000">2048 kHz</option>
+      <option value="2400000">2400 kHz</option>
+    </select>
+
+    <label for="freq">Frequency</label>
+    <input id="freq" value="99.7" inputmode="decimal">
+  </div>
+</header>
+
+<div class="toolbar"></div>
+
+<canvas class="screen" width="1024" height="500"></canvas>
+
+<div id="chatPanel" hidden>
+  <div id="chatHead">
+    <span id="chatName">Chat</span>
+    <button id="chatClose">✕</button>
+  </div>
+
+  <div id="chatLog" role="log"></div>
+
+  <form id="chatForm">
+    <input id="chatInput" maxlength="300"
+      placeholder="Message..." autocomplete="off">
+    <button type="submit">Send</button>
+  </form>
+</div>
+
+<div id="mpxWindow" hidden>
+  <div id="mpxBar">
+    MPX (0–67 kHz)
+    <button id="mpxClose">✕</button>
+  </div>
+  <canvas id="mpx" width="1024" height="220"></canvas>
+</div>
+
 </main>
 
 <script src="config.js"></script>
+
 <script>
-  const rate = document.getElementById("rate");
-  const freq = document.getElementById("freq");
-  const agc = document.getElementById("agc");
-  const gain = document.getElementById("gain");
-  const chatPanel = document.getElementById("chatPanel");
-  const chatLog = document.getElementById("chatLog");
-  const chatInput = document.getElementById("chatInput");
+const rate = document.getElementById("rate");
+const freq = document.getElementById("freq");
+const chatPanel = document.getElementById("chatPanel");
+const chatLog = document.getElementById("chatLog");
+const chatInput = document.getElementById("chatInput");
+const recordButton = document.getElementById("recordButton");
 
-  let ws = null;
-  let reconnectTimer = null;
+let ws = null;
+let reconnectTimer = null;
 
-  function send(data) {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(data));
-    }
+function send(data) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(data));
+  }
+}
+
+// ==================== CHAT ====================
+
+document.getElementById("chatToggle").onclick = () => {
+  chatPanel.hidden = !chatPanel.hidden;
+  if (!chatPanel.hidden) chatInput.focus();
+};
+
+document.getElementById("chatClose").onclick = () => {
+  chatPanel.hidden = true;
+};
+
+document.getElementById("chatForm").onsubmit = e => {
+  e.preventDefault();
+
+  const text = chatInput.value.trim();
+
+  if (text && ws && ws.readyState === WebSocket.OPEN) {
+    send({ chat: text });
+    chatInput.value = "";
+  }
+};
+
+function addChat(name, text) {
+  const p = document.createElement("p");
+  const b = document.createElement("b");
+
+  b.textContent = name + ": ";
+  p.append(b, document.createTextNode(text));
+  chatLog.append(p);
+
+  while (chatLog.children.length > 100) {
+    chatLog.firstChild.remove();
   }
 
-  // ---------- Chat ----------
+  chatLog.scrollTop = chatLog.scrollHeight;
+}
 
-  document.getElementById("chatToggle").onclick = () => {
-    chatPanel.hidden = !chatPanel.hidden;
-    if (!chatPanel.hidden) chatInput.focus();
+// ==================== CONNECTION ====================
+
+function getBridgeUrl() {
+  const local =
+    location.hostname === "localhost" ||
+    location.hostname === "127.0.0.1";
+
+  if (local) {
+    return (location.protocol === "https:" ? "wss://" : "ws://")
+      + location.host;
+  }
+
+  return window.BRIDGE_URL || "";
+}
+
+function reconnect() {
+  clearTimeout(reconnectTimer);
+
+  reconnectTimer = setTimeout(() => {
+    const script = document.createElement("script");
+
+    script.src = "config.js?" + Date.now();
+
+    script.onload = script.onerror = () => {
+      script.remove();
+      connect();
+    };
+
+    document.body.appendChild(script);
+  }, 3000);
+}
+
+function connect() {
+  if (ws && (
+    ws.readyState === WebSocket.OPEN ||
+    ws.readyState === WebSocket.CONNECTING
+  )) return;
+
+  const url = getBridgeUrl();
+
+  if (!url) {
+    console.error("Missing bridge URL");
+    reconnect();
+    return;
+  }
+
+  try {
+    ws = new WebSocket(url);
+  } catch (error) {
+    console.error(error);
+    reconnect();
+    return;
+  }
+
+  ws.binaryType = "arraybuffer";
+
+  ws.onopen = () => {
+    console.log("Bridge connected");
+
+    // Fixed gain, no visible gain controls.
+    send({ agc: false, gain: 0 });
   };
 
-  document.getElementById("chatClose").onclick = () => {
-    chatPanel.hidden = true;
-  };
+  ws.onmessage = event => {
+    if (typeof event.data !== "string") {
+      const bytes = new Uint8Array(event.data);
+      const type = bytes[0];
+      const body = event.data.slice(2);
 
-  document.getElementById("chatForm").onsubmit = e => {
-    e.preventDefault();
-    const text = chatInput.value.trim();
+      if (type === 1) {
+        playAudio(new Int16Array(body));
+      } else if (type === 2) {
+        drawRow(new Uint8Array(body));
+      } else if (type === 3) {
+        drawMpx(new Uint8Array(body));
+      }
 
-    if (text && ws && ws.readyState === WebSocket.OPEN) {
-      send({ chat: text });
-      chatInput.value = "";
-    }
-  };
-
-  function addChat(name, text) {
-    const p = document.createElement("p");
-    const b = document.createElement("b");
-
-    b.textContent = name + ": ";
-    p.append(b, document.createTextNode(text));
-    chatLog.append(p);
-
-    while (chatLog.children.length > 100) {
-      chatLog.firstChild.remove();
-    }
-
-    chatLog.scrollTop = chatLog.scrollHeight;
-  }
-
-  // ---------- WebSocket connection ----------
-
-  function getBridgeUrl() {
-    const local =
-      location.hostname === "localhost" ||
-      location.hostname === "127.0.0.1";
-
-    if (local) {
-      return (location.protocol === "https:" ? "wss://" : "ws://")
-        + location.host;
-    }
-
-    return window.BRIDGE_URL || "";
-  }
-
-  function reconnect() {
-    clearTimeout(reconnectTimer);
-
-    reconnectTimer = setTimeout(() => {
-      const script = document.createElement("script");
-      script.src = "config.js?" + Date.now();
-
-      script.onload = script.onerror = () => {
-        script.remove();
-        connect();
-      };
-
-      document.body.appendChild(script);
-    }, 3000);
-  }
-
-  function connect() {
-    if (ws && (
-      ws.readyState === WebSocket.OPEN ||
-      ws.readyState === WebSocket.CONNECTING
-    )) return;
-
-    const url = getBridgeUrl();
-
-    if (!url) {
-      console.error("No Cloudflare tunnel URL in config.js");
-      reconnect();
       return;
     }
 
-    console.log("Connecting to bridge:", url);
+    let state;
 
     try {
-      ws = new WebSocket(url);
-    } catch (error) {
-      console.error("Invalid bridge URL:", error);
-      reconnect();
+      state = JSON.parse(event.data);
+    } catch {
       return;
     }
 
-    ws.binaryType = "arraybuffer";
-
-    ws.onopen = () => {
-      console.log("Bridge connected");
-    };
-
-    ws.onmessage = event => {
-      if (typeof event.data !== "string") {
-        const type = new Uint8Array(event.data)[0];
-        const body = event.data.slice(2);
-
-        if (type === 1) {
-          playAudio(new Int16Array(body));
-        } else if (type === 2) {
-          drawRow(new Uint8Array(body));
-        } else if (type === 3) {
-          drawMpx(new Uint8Array(body));
-        }
-
-        return;
-      }
-
-      let state;
-
-      try {
-        state = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-
-      if (state.chatName) {
-        document.getElementById("chatName").textContent =
-          "Chat — " + state.chatName;
-        return;
-      }
-
-      if (state.chat) {
-        addChat(state.chat.name, state.chat.text);
-        return;
-      }
-
-      if (state.rds) {
-        for (const key of ["ps", "pi", "rt"]) {
-          document.getElementById(key).textContent =
-            state.rds[key] || "";
-        }
-        return;
-      }
-
-      if (!state.sampleRate) return;
-
-      rate.value = state.sampleRate;
-      agc.checked = state.agc;
-      gain.max = state.gains - 1;
-      gain.value = state.gain;
-      showGain();
-
-      if (document.activeElement !== freq) {
-        freq.value = state.frequency;
-      }
-
-      if (!state.connected) {
-        console.log("Waiting for radio connection");
-      }
-    };
-
-    ws.onerror = error => {
-      console.error("Bridge WebSocket error:", error);
-    };
-
-    ws.onclose = () => {
-      console.log("Bridge disconnected. Reconnecting...");
-      ws = null;
-      nextTime = 0;
-      reconnect();
-    };
-  }
-
-  // ---------- Gain ----------
-
-  const R820T = [
-    0, 0.9, 1.4, 2.7, 3.7, 7.7, 8.7, 12.5,
-    14.4, 15.7, 16.6, 19.7, 20.7, 22.9, 25.4, 28,
-    29.7, 32.8, 33.8, 36.4, 37.2, 38.6, 40.2, 42.1,
-    43.4, 43.9, 44.5, 48, 49.6
-  ];
-
-  function showGain() {
-    gain.disabled = agc.checked;
-
-    document.getElementById("gainText").textContent =
-      agc.checked ? "auto"
-      : Number(gain.max) === 28
-        ? R820T[gain.value] + " dB"
-        : "step " + gain.value;
-  }
-
-  function sendGain() {
-    showGain();
-    send({
-      agc: agc.checked,
-      gain: Number(gain.value)
-    });
-  }
-
-  agc.addEventListener("change", sendGain);
-  gain.addEventListener("input", sendGain);
-
-  rate.addEventListener("change", () => {
-    send({ sampleRate: Number(rate.value) });
-  });
-
-  // ---------- Frequency ----------
-
-  freq.addEventListener("keydown", event => {
-    if (event.key !== "Enter") return;
-
-    const value = Number(freq.value);
-
-    if (value >= 24 && value <= 1700) {
-      send({ frequency: value });
-      freq.blur();
+    if (state.chatName) {
+      document.getElementById("chatName").textContent =
+        "Chat — " + state.chatName;
+      return;
     }
-  });
 
-  let wheelTarget = 0;
-  let wheelTime = 0;
+    if (state.chat) {
+      addChat(state.chat.name, state.chat.text);
+      return;
+    }
 
-  document.addEventListener("wheel", event => {
+    if (state.rds) {
+      for (const key of ["ps", "pi", "rt"]) {
+        document.getElementById(key).textContent =
+          state.rds[key] || "";
+      }
+      return;
+    }
+
+    if (state.sampleRate) {
+      rate.value = state.sampleRate;
+    }
+
     if (
-      event.target.closest(
-        "input, select, button, #chatPanel, #mpxWindow"
-      ) ||
-      event.ctrlKey ||
-      !event.deltaY
-    ) return;
-
-    event.preventDefault();
-
-    const now = Date.now();
-    if (now - wheelTime < 60) return;
-
-    const from = now - wheelTime < 600
-      ? wheelTarget
-      : Number(freq.value) || 99.7;
-
-    wheelTime = now;
-
-    wheelTarget = Math.round(
-      (from + (event.deltaY < 0 ? 0.1 : -0.1)) * 100
-    ) / 100;
-
-    wheelTarget = Math.max(24, Math.min(1700, wheelTarget));
-
-    freq.blur();
-    freq.value = wheelTarget;
-
-    send({ frequency: wheelTarget });
-  }, { passive: false });
-
-  // ---------- Audio ----------
-
-  const audio = new AudioContext({ sampleRate: 48000 });
-  let nextTime = 0;
-
-  const unlock = () => {
-    if (audio.state !== "running") {
-      audio.resume().catch(console.error);
+      state.frequency !== undefined &&
+      document.activeElement !== freq
+    ) {
+      freq.value = state.frequency;
     }
   };
 
-  document.addEventListener("pointerdown", unlock);
-  document.addEventListener("keydown", unlock);
+  ws.onerror = error => {
+    console.error("Bridge error:", error);
+  };
 
-  function playAudio(samples) {
-    if (audio.state !== "running") return;
+  ws.onclose = () => {
+    console.log("Bridge disconnected");
+    ws = null;
+    nextTime = 0;
+    reconnect();
+  };
+}
 
-    const buffer = audio.createBuffer(1, samples.length, 48000);
+// ==================== SAMPLE RATE ====================
 
-    buffer.getChannelData(0).set(
-      Float32Array.from(samples, v => v / 32768)
-    );
+rate.addEventListener("change", () => {
+  send({ sampleRate: Number(rate.value) });
+});
 
-    const source = audio.createBufferSource();
-    source.buffer = buffer;
-    source.connect(audio.destination);
+// ==================== FREQUENCY ====================
 
-    const now = audio.currentTime;
+freq.addEventListener("keydown", event => {
+  if (event.key !== "Enter") return;
 
-    if (nextTime < now || nextTime > now + 1) {
-      nextTime = now + 0.25;
-    }
+  const value = Number(freq.value);
 
-    source.start(nextTime);
-    nextTime += buffer.duration;
-  }
-
-  // ---------- Waterfall ----------
-
-  const waterfall = document.querySelector(".screen");
-  const pen = waterfall.getContext("2d");
-  const row = pen.createImageData(1024, 1);
-
-  const colors = [
-    "#000000", "#0000FF", "#00FFFF", "#00FF00",
-    "#FFFF00", "#FF0000", "#FF00FF", "#FFFFFF"
-  ].map(c =>
-    [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16))
-  );
-
-  const palette = Array.from({ length: 256 }, (_, v) => {
-    const p = (v / 255) * (colors.length - 1);
-    const n = Math.min(Math.floor(p), colors.length - 2);
-
-    return [
-      ...colors[n].map((c, k) =>
-        c + (colors[n + 1][k] - c) * (p - n)
-      ),
-      255
-    ];
-  });
-
-  function drawRow(bins) {
-    bins.forEach((v, i) => row.data.set(palette[v], i * 4));
-    pen.drawImage(waterfall, 0, 1);
-    pen.putImageData(row, 0, 0);
-  }
-
-  // ---------- MPX window ----------
-
-  const mpx = document.getElementById("mpx");
-  const mpxWindow = document.getElementById("mpxWindow");
-  const mpxBar = document.getElementById("mpxBar");
-  const mpxButton = document.getElementById("mpxButton");
-
-  function showMpx(show) {
-    mpxWindow.hidden = !show;
-    mpxButton.textContent = show ? "Hide MPX" : "View MPX";
-  }
-
-  mpxButton.addEventListener("click", () => {
-    showMpx(mpxWindow.hidden);
-  });
-
-  document.getElementById("mpxClose").addEventListener(
-    "click", () => showMpx(false)
-  );
-
-  let grab = null;
-
-  mpxBar.addEventListener("pointerdown", event => {
-    if (event.target.id === "mpxClose") return;
-
-    grab = {
-      x: event.clientX - mpxWindow.offsetLeft,
-      y: event.clientY - mpxWindow.offsetTop
-    };
-
-    mpxBar.setPointerCapture(event.pointerId);
-  });
-
-  mpxBar.addEventListener("pointermove", event => {
-    if (!grab) return;
-
-    const clamp = (v, max) => Math.max(0, Math.min(v, max));
-
-    mpxWindow.style.left = clamp(
-      event.clientX - grab.x,
-      innerWidth - mpxWindow.offsetWidth
-    ) + "px";
-
-    mpxWindow.style.top = clamp(
-      event.clientY - grab.y,
-      innerHeight - mpxWindow.offsetHeight
-    ) + "px";
-  });
-
-  mpxBar.addEventListener("lostpointercapture", () => {
-    grab = null;
-  });
-
-  function drawMpx(bins) {
-    if (mpxWindow.hidden) return;
-
-    const g = mpx.getContext("2d");
-    g.clearRect(0, 0, 1024, 220);
-    g.font = '12px "Chivo Mono", monospace';
-    g.textAlign = "center";
-
-    for (const [khz, name] of [
-      [19, "Pilot 19k"],
-      [38, "Stereo 38k"],
-      [57, "RDS 57k"]
-    ]) {
-      const x = (khz / 67) * 1024;
-
-      g.fillStyle = "#444";
-      g.fillRect(x, 20, 1, 200);
-      g.fillStyle = "#ffd400";
-      g.fillText(name, x, 14);
-    }
-
-    g.strokeStyle = "#5ce1ff";
-    g.beginPath();
-
-    bins.forEach((v, x) => {
-      g.lineTo(x, 218 - (v / 255) * 190);
-    });
-
-    g.stroke();
-  }
-
-  // ---------- Frequency scale ----------
-
-  const scale = document.createElement("canvas");
-  scale.style.cssText =
-    "display:block;width:100%;height:100%;cursor:pointer";
-
-  document.querySelector(".toolbar").appendChild(scale);
-
-  let center = 99.7;
-  const span = () => (Number(rate.value) || 1024000) / 1e6;
-
-  function drawScale() {
-    if (document.activeElement !== freq) {
-      center = Number(freq.value) || center;
-    }
-
-    const w = scale.clientWidth;
-    const h = scale.clientHeight;
-    const dpr = window.devicePixelRatio || 1;
-
-    scale.width = w * dpr;
-    scale.height = h * dpr;
-
-    const g = scale.getContext("2d");
-    g.scale(dpr, dpr);
-    g.fillStyle = g.strokeStyle = "#fff";
-    g.font = '12px "Chivo Mono", monospace';
-    g.textAlign = "center";
-
-    const major = [0.1, 0.2, 0.5, 1].find(
-      m => (m / span()) * w >= 60
-    ) || 1;
-
-    const minor = major / 5;
-    const low = center - span() / 2;
-
-    g.beginPath();
-
-    for (
-      let i = Math.ceil(low / minor);
-      i * minor <= low + span();
-      i++
-    ) {
-      const x = ((i * minor - low) / span()) * w;
-
-      g.moveTo(x, h);
-      g.lineTo(x, h - (i % 5 ? 7 : 14));
-
-      if (i % 5 === 0) {
-        g.fillText((i * minor).toFixed(1), x, 18);
-      }
-    }
-
-    g.stroke();
-    g.fillStyle = "#ffd400";
-    g.fillRect(w / 2 - 1, 22, 2, h - 22);
-  }
-
-  function tune(event) {
-    const rect = event.currentTarget.getBoundingClientRect();
-    const position = (event.clientX - rect.left) / rect.width;
-
-    const value = Number(
-      (center + (position - 0.5) * span()).toFixed(2)
-    );
-
-    if (value < 24 || value > 1700) return;
-
-    freq.value = value;
+  if (value >= 24 && value <= 1700) {
     send({ frequency: value });
+    freq.blur();
+  }
+});
+
+let wheelTarget = 0;
+let wheelTime = 0;
+
+document.addEventListener("wheel", event => {
+  if (
+    event.target.closest(
+      "input, select, button, #chatPanel, #mpxWindow"
+    ) ||
+    event.ctrlKey ||
+    !event.deltaY
+  ) return;
+
+  event.preventDefault();
+
+  const now = Date.now();
+
+  if (now - wheelTime < 60) return;
+
+  const from = now - wheelTime < 600
+    ? wheelTarget
+    : Number(freq.value) || 99.7;
+
+  wheelTime = now;
+
+  wheelTarget = Math.round(
+    (from + (event.deltaY < 0 ? 0.1 : -0.1)) * 100
+  ) / 100;
+
+  wheelTarget = Math.max(24, Math.min(1700, wheelTarget));
+
+  freq.blur();
+  freq.value = wheelTarget.toFixed(1);
+
+  send({ frequency: wheelTarget });
+}, { passive: false });
+
+// ==================== AUDIO ====================
+
+const WAV_RATE = 48000;
+const audio = new AudioContext({ sampleRate: WAV_RATE });
+
+let nextTime = 0;
+let recording = false;
+let recordedChunks = [];
+let recordedLength = 0;
+
+function unlock() {
+  if (audio.state !== "running") {
+    audio.resume().catch(console.error);
+  }
+}
+
+document.addEventListener("pointerdown", unlock);
+document.addEventListener("keydown", unlock);
+
+function playAudio(samples) {
+  if (recording) {
+    recordedChunks.push(new Int16Array(samples));
+    recordedLength += samples.length;
   }
 
-  scale.addEventListener("click", tune);
-  waterfall.addEventListener("click", tune);
+  if (audio.state !== "running") return;
 
-  setInterval(drawScale, 250);
-  drawScale();
-  connect();
+  const buffer = audio.createBuffer(
+    1,
+    samples.length,
+    WAV_RATE
+  );
+
+  buffer.getChannelData(0).set(
+    Float32Array.from(samples, v => v / 32768)
+  );
+
+  const source = audio.createBufferSource();
+
+  source.buffer = buffer;
+  source.connect(audio.destination);
+
+  const now = audio.currentTime;
+
+  if (nextTime < now || nextTime > now + 1) {
+    nextTime = now + 0.25;
+  }
+
+  source.start(nextTime);
+  nextTime += buffer.duration;
+}
+
+// ==================== WAV RECORDING ====================
+
+recordButton.onclick = () => {
+  unlock();
+
+  if (!recording) {
+    recordedChunks = [];
+    recordedLength = 0;
+    recording = true;
+
+    recordButton.textContent = "■ Stop";
+    recordButton.classList.add("recording");
+
+    return;
+  }
+
+  recording = false;
+
+  recordButton.textContent = "● Record";
+  recordButton.classList.remove("recording");
+
+  if (recordedLength > 0) {
+    downloadWav();
+  } else {
+    console.warn("No audio received.");
+  }
+};
+
+function downloadWav() {
+  const dataSize = recordedLength * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  function writeString(offset, str) {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  }
+
+  writeString(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+
+  writeString(8, "WAVE");
+  writeString(12, "fmt ");
+
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, WAV_RATE, true);
+  view.setUint32(28, WAV_RATE * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+
+  writeString(36, "data");
+  view.setUint32(40, dataSize, true);
+
+  let offset = 44;
+
+  for (const chunk of recordedChunks) {
+    for (const sample of chunk) {
+      view.setInt16(offset, sample, true);
+      offset += 2;
+    }
+  }
+
+  const now = new Date();
+  const pad = n => String(n).padStart(2, "0");
+
+  const filename =
+    `BDP-${pad(now.getDate())}-${pad(now.getMonth() + 1)}-` +
+    `${now.getFullYear()}-${pad(now.getHours())}-` +
+    `${pad(now.getMinutes())}-${pad(now.getSeconds())}.wav`;
+
+  const blob = new Blob([buffer], { type: "audio/wav" });
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement("a");
+
+  a.href = url;
+  a.download = filename;
+
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+
+  recordedChunks = [];
+  recordedLength = 0;
+}
+
+// ==================== WATERFALL ====================
+
+const waterfall = document.querySelector(".screen");
+const pen = waterfall.getContext("2d");
+const row = pen.createImageData(1024, 1);
+
+const colors = [
+  "#000000",
+  "#0000FF",
+  "#00FFFF",
+  "#00FF00",
+  "#FFFF00",
+  "#FF0000",
+  "#FF00FF",
+  "#FFFFFF"
+].map(c =>
+  [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16))
+);
+
+const palette = Array.from({ length: 256 }, (_, v) => {
+  const p = (v / 255) * (colors.length - 1);
+  const n = Math.min(Math.floor(p), colors.length - 2);
+
+  return [
+    ...colors[n].map((c, k) =>
+      c + (colors[n + 1][k] - c) * (p - n)
+    ),
+    255
+  ];
+});
+
+function drawRow(bins) {
+  bins.forEach((v, i) => {
+    if (i < 1024) row.data.set(palette[v], i * 4);
+  });
+
+  pen.drawImage(waterfall, 0, 1);
+  pen.putImageData(row, 0, 0);
+}
+
+// ==================== MPX ====================
+
+const mpx = document.getElementById("mpx");
+const mpxWindow = document.getElementById("mpxWindow");
+const mpxBar = document.getElementById("mpxBar");
+const mpxButton = document.getElementById("mpxButton");
+
+function showMpx(show) {
+  mpxWindow.hidden = !show;
+  mpxButton.textContent = show ? "Hide MPX" : "View MPX";
+}
+
+mpxButton.onclick = () => showMpx(mpxWindow.hidden);
+
+document.getElementById("mpxClose").onclick = () => {
+  showMpx(false);
+};
+
+let grab = null;
+
+mpxBar.addEventListener("pointerdown", event => {
+  if (event.target.id === "mpxClose") return;
+
+  grab = {
+    x: event.clientX - mpxWindow.offsetLeft,
+    y: event.clientY - mpxWindow.offsetTop
+  };
+
+  mpxBar.setPointerCapture(event.pointerId);
+});
+
+mpxBar.addEventListener("pointermove", event => {
+  if (!grab) return;
+
+  const clamp = (v, max) =>
+    Math.max(0, Math.min(v, max));
+
+  mpxWindow.style.left = clamp(
+    event.clientX - grab.x,
+    innerWidth - mpxWindow.offsetWidth
+  ) + "px";
+
+  mpxWindow.style.top = clamp(
+    event.clientY - grab.y,
+    innerHeight - mpxWindow.offsetHeight
+  ) + "px";
+});
+
+mpxBar.addEventListener("lostpointercapture", () => {
+  grab = null;
+});
+
+function drawMpx(bins) {
+  if (mpxWindow.hidden) return;
+
+  const g = mpx.getContext("2d");
+
+  g.clearRect(0, 0, 1024, 220);
+  g.font = '12px "Chivo Mono", monospace';
+  g.textAlign = "center";
+
+  for (const [khz, name] of [
+    [19, "Pilot 19k"],
+    [38, "Stereo 38k"],
+    [57, "RDS 57k"]
+  ]) {
+    const x = (khz / 67) * 1024;
+
+    g.fillStyle = "#444";
+    g.fillRect(x, 20, 1, 200);
+
+    g.fillStyle = "#ffd400";
+    g.fillText(name, x, 14);
+  }
+
+  g.strokeStyle = "#5ce1ff";
+  g.beginPath();
+
+  bins.forEach((v, x) => {
+    const px = x * 1024 / bins.length;
+    const py = 218 - (v / 255) * 190;
+
+    if (x === 0) g.moveTo(px, py);
+    else g.lineTo(px, py);
+  });
+
+  g.stroke();
+}
+
+// ==================== FREQUENCY SCALE ====================
+
+const scale = document.createElement("canvas");
+
+scale.style.cssText =
+  "display:block;width:100%;height:100%;cursor:pointer";
+
+document.querySelector(".toolbar").appendChild(scale);
+
+let center = 99.7;
+
+const span = () =>
+  (Number(rate.value) || 1024000) / 1e6;
+
+function drawScale() {
+  if (document.activeElement !== freq) {
+    center = Number(freq.value) || center;
+  }
+
+  const w = scale.clientWidth;
+  const h = scale.clientHeight;
+  const dpr = window.devicePixelRatio || 1;
+
+  scale.width = w * dpr;
+  scale.height = h * dpr;
+
+  const g = scale.getContext("2d");
+
+  g.scale(dpr, dpr);
+  g.fillStyle = g.strokeStyle = "#fff";
+  g.font = '12px "Chivo Mono", monospace';
+  g.textAlign = "center";
+
+  const major = [0.1, 0.2, 0.5, 1].find(
+    m => (m / span()) * w >= 60
+  ) || 1;
+
+  const minor = major / 5;
+  const low = center - span() / 2;
+
+  g.beginPath();
+
+  for (
+    let i = Math.ceil(low / minor);
+    i * minor <= low + span();
+    i++
+  ) {
+    const x = ((i * minor - low) / span()) * w;
+
+    g.moveTo(x, h);
+    g.lineTo(x, h - (i % 5 ? 7 : 14));
+
+    if (i % 5 === 0) {
+      g.fillText((i * minor).toFixed(1), x, 18);
+    }
+  }
+
+  g.stroke();
+
+  g.fillStyle = "#ffd400";
+  g.fillRect(w / 2 - 1, 22, 2, h - 22);
+}
+
+function tune(event) {
+  const rect = event.currentTarget.getBoundingClientRect();
+  const position = (event.clientX - rect.left) / rect.width;
+
+  const value = Number(
+    (center + (position - 0.5) * span()).toFixed(2)
+  );
+
+  if (value < 24 || value > 1700) return;
+
+  freq.value = value;
+  send({ frequency: value });
+}
+
+scale.addEventListener("click", tune);
+waterfall.addEventListener("click", tune);
+
+// ==================== START ====================
+
+setInterval(drawScale, 250);
+
+drawScale();
+connect();
 </script>
+
 </body>
 </html>
