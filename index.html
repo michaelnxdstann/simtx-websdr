@@ -5,8 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Budapest Receiver</title>
 
-<link rel="icon" type="image/png" href="/icon.png">
-
+<link rel="icon" type="image/png" href="icon.png">
 <link href="https://fonts.googleapis.com/css2?family=Chivo+Mono:wght@400;500;700&family=Open+Sans:wght@400;600&display=swap" rel="stylesheet">
 
 <style>
@@ -131,8 +130,6 @@ input, select {
   background: url("assets/background.png") center / 100% 100%;
 }
 
-/* LISTENER LOGIN */
-
 #listenOverlay {
   position: fixed;
   inset: 0;
@@ -143,7 +140,11 @@ input, select {
   justify-content: center;
 }
 
-#listenOverlay[hidden] {
+#listenOverlay[hidden],
+#nameInput[hidden],
+#chatPanel[hidden],
+#mpxWindow[hidden],
+#statsPanel[hidden] {
   display: none;
 }
 
@@ -175,18 +176,12 @@ input, select {
   font-size: 16px;
 }
 
-#nameInput[hidden] {
-  display: none;
-}
-
-/* CHAT */
-
 #chatPanel {
   position: fixed;
   right: 12px;
   bottom: 12px;
   width: min(340px, 95vw);
-  height: 340px;
+  height: min(340px, 70vh);
   background: #222;
   border: 1px solid #777;
   z-index: 20;
@@ -195,11 +190,7 @@ input, select {
   box-shadow: 0 4px 20px #0008;
 }
 
-#chatPanel[hidden] {
-  display: none;
-}
-
-#chatHead {
+#chatHead, #statsHead {
   padding: 8px;
   background: #444;
   display: flex;
@@ -233,8 +224,6 @@ input, select {
   text-align-last: left;
 }
 
-/* MPX */
-
 #mpxWindow {
   position: fixed;
   left: 40px;
@@ -244,10 +233,6 @@ input, select {
   border: 1px solid #777;
   box-shadow: 0 6px 20px #0008;
   z-index: 10;
-}
-
-#mpxWindow[hidden] {
-  display: none;
 }
 
 #mpxBar {
@@ -273,8 +258,6 @@ input, select {
   height: 220px;
 }
 
-/* SERVER STATS */
-
 #statsPanel {
   position: fixed;
   top: 110px;
@@ -285,18 +268,6 @@ input, select {
   z-index: 30;
   box-shadow: 0 4px 20px #0008;
   font-family: "Chivo Mono", monospace;
-}
-
-#statsPanel[hidden] {
-  display: none;
-}
-
-#statsHead {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  background: #444;
-  padding: 6px 10px;
 }
 
 #statsBody {
@@ -363,117 +334,98 @@ input, select {
 
 <body>
 <main>
+  <header>
+    <img class="logo" src="assets/BDP.png" alt="BDP">
 
-<header>
-  <img class="logo" src="assets/BDP.png" alt="BDP">
+    <div>
+      <h1>Budapest Receiver</h1>
+      <p class="place">Budapest, Hungary</p>
+    </div>
 
-  <div>
-    <h1>Budapest Receiver</h1>
-    <p class="place">Budapest, Hungary</p>
+    <div class="rds">
+      <b id="ps"></b> <small id="pi"></small>
+      <div id="rt"></div>
+    </div>
+
+    <button id="recordButton">● Record</button>
+    <button id="chatToggle">Chat</button>
+    <button id="mpxButton">View MPX</button>
+    <button id="statsToggle">Server Stats</button>
+
+    <div class="readouts">
+      <label for="rate">Sample Rate</label>
+      <select id="rate">
+        <option value="250000">250 kHz</option>
+        <option value="1024000" selected>1024 kHz</option>
+        <option value="1200000">1200 kHz</option>
+        <option value="1800000">1800 kHz</option>
+        <option value="2048000">2048 kHz</option>
+        <option value="2400000">2400 kHz</option>
+      </select>
+
+      <label for="freq">Frequency</label>
+      <input id="freq" value="99.7" inputmode="decimal">
+    </div>
+  </header>
+
+  <div class="toolbar"></div>
+  <canvas class="screen" width="1024" height="500"></canvas>
+
+  <div id="chatPanel" hidden>
+    <div id="chatHead">
+      <span id="chatName">Chat</span>
+      <button id="chatClose">✕</button>
+    </div>
+    <div id="chatLog" role="log"></div>
+    <form id="chatForm">
+      <input id="chatInput" maxlength="300"
+        placeholder="Message..." autocomplete="off">
+      <button type="submit">Send</button>
+    </form>
   </div>
 
-  <div class="rds">
-    <b id="ps"></b> <small id="pi"></small>
-    <div id="rt"></div>
+  <div id="mpxWindow" hidden>
+    <div id="mpxBar">
+      MPX (0–67 kHz)
+      <button id="mpxClose">✕</button>
+    </div>
+    <canvas id="mpx" width="1024" height="220"></canvas>
   </div>
 
-  <button id="recordButton">● Record</button>
-  <button id="chatToggle">Chat</button>
-  <button id="mpxButton">View MPX</button>
-  <button id="statsToggle">Server Stats</button>
-
-  <div class="readouts">
-    <label for="rate">Sample Rate</label>
-
-    <select id="rate">
-      <option value="250000">250 kHz</option>
-      <option value="1024000" selected>1024 kHz</option>
-      <option value="1200000">1200 kHz</option>
-      <option value="1800000">1800 kHz</option>
-      <option value="2048000">2048 kHz</option>
-      <option value="2400000">2400 kHz</option>
-    </select>
-
-    <label for="freq">Frequency</label>
-    <input id="freq" value="99.7" inputmode="decimal">
+  <div id="statsPanel" hidden>
+    <div id="statsHead">
+      <b>Server Stats</b>
+      <button id="statsClose">✕</button>
+    </div>
+    <div id="statsBody">
+      <div>Listeners <span id="statListeners">—</span></div>
+      <div>Uptime <span id="statUptime">—</span></div>
+      <div>Bridge CPU <span id="statCPU">—</span></div>
+      <div>Bridge RAM <span id="statRAM">—</span></div>
+      <div>Platform <span id="statPlatform">—</span></div>
+      <div>Status <span id="statStatus">—</span></div>
+    </div>
   </div>
-</header>
-
-<div class="toolbar"></div>
-
-<canvas class="screen" width="1024" height="500"></canvas>
-
-<!-- CHAT -->
-
-<div id="chatPanel" hidden>
-  <div id="chatHead">
-    <span id="chatName">Chat</span>
-    <button id="chatClose">✕</button>
-  </div>
-
-  <div id="chatLog" role="log"></div>
-
-  <form id="chatForm">
-    <input id="chatInput" maxlength="300"
-      placeholder="Message..." autocomplete="off">
-    <button type="submit">Send</button>
-  </form>
-</div>
-
-<!-- MPX -->
-
-<div id="mpxWindow" hidden>
-  <div id="mpxBar">
-    MPX (0–67 kHz)
-    <button id="mpxClose">✕</button>
-  </div>
-  <canvas id="mpx" width="1024" height="220"></canvas>
-</div>
-
-<!-- SERVER STATS -->
-
-<div id="statsPanel" hidden>
-  <div id="statsHead">
-    <b>Server Stats</b>
-    <button id="statsClose">✕</button>
-  </div>
-
-  <div id="statsBody">
-    <div>Listeners <span id="statListeners">—</span></div>
-    <div>Uptime <span id="statUptime">—</span></div>
-    <div>Bridge CPU <span id="statCPU">—</span></div>
-    <div>Bridge RAM <span id="statRAM">—</span></div>
-    <div>Platform <span id="statPlatform">—</span></div>
-    <div>Status <span id="statStatus">—</span></div>
-  </div>
-</div>
-
 </main>
-
-<!-- LISTENER LOGIN -->
 
 <div id="listenOverlay">
   <div id="listenBox">
     <div id="listenTitle">Enter Your Name To Listen</div>
-
     <form id="listenForm">
       <input id="nameInput" type="text"
         placeholder="Your name..."
-        maxlength="24"
-        autocomplete="nickname">
-
-      <button id="listenButton" type="submit">
-        Listen
-      </button>
+        maxlength="24" autocomplete="nickname">
+      <button id="listenButton" type="submit">Listen</button>
     </form>
+    <p id="connectionStatus" style="font-size:12px;margin-top:12px">
+      Connecting...
+    </p>
   </div>
 </div>
 
 <script src="config.js"></script>
-
 <script>
 const $ = id => document.getElementById(id);
-
 const rate = $("rate");
 const freq = $("freq");
 const recordButton = $("recordButton");
@@ -492,7 +444,6 @@ try {
 
 const WAV_RATE = 48000;
 const audio = new AudioContext({ sampleRate: WAV_RATE });
-
 let nextTime = 0;
 let recording = false;
 let recordedChunks = [];
@@ -513,7 +464,6 @@ $("listenForm").onsubmit = async event => {
 
   if (!listenerName) {
     const name = $("nameInput").value.trim();
-
     if (!name) return;
 
     listenerName = name;
@@ -535,6 +485,7 @@ $("listenForm").onsubmit = async event => {
   $("chatName").textContent = "Chat — " + listenerName;
 
   send({ listenerName });
+  connect();
 };
 
 // ==================== CONNECTION ====================
@@ -546,25 +497,37 @@ function send(data) {
 }
 
 function getBridgeUrl() {
-  // Direct connection for localhost and LAN devices.
+  // GitHub Pages must connect to the Cloudflare tunnel.
+  if (location.hostname.endsWith(".github.io")) {
+    return (window.BRIDGE_URL || "").trim();
+  }
+
+  // Local and LAN access connect directly to bridge.js.
   if (location.protocol === "http:") {
     return "ws://" + location.host;
   }
 
-  // Public HTTPS connection through Cloudflare.
+  // The Cloudflare page connects to its own host.
   if (location.protocol === "https:") {
     return "wss://" + location.host;
   }
 
-  return window.BRIDGE_URL || "";
+  return (window.BRIDGE_URL || "").trim();
+}
+
+function getStatsUrl() {
+  const url = getBridgeUrl();
+  if (!url) return "";
+
+  return url
+    .replace(/^wss:/, "https:")
+    .replace(/^ws:/, "http:")
+    .replace(/\/+$/, "") + "/stats";
 }
 
 function reconnect() {
   clearTimeout(reconnectTimer);
-
-  reconnectTimer = setTimeout(() => {
-    connect();
-  }, 3000);
+  reconnectTimer = setTimeout(connect, 3000);
 }
 
 function connect() {
@@ -576,14 +539,21 @@ function connect() {
   const url = getBridgeUrl();
 
   if (!url) {
+    $("connectionStatus").textContent =
+      "Missing Cloudflare URL in config.js";
+    console.error("window.BRIDGE_URL is missing");
     reconnect();
     return;
   }
+
+  $("connectionStatus").textContent = "Connecting...";
+  console.log("Connecting to:", url);
 
   try {
     ws = new WebSocket(url);
   } catch (error) {
     console.error(error);
+    $("connectionStatus").textContent = "Invalid bridge URL";
     reconnect();
     return;
   }
@@ -592,6 +562,7 @@ function connect() {
 
   ws.onopen = () => {
     console.log("Bridge connected");
+    $("connectionStatus").textContent = "Bridge connected";
 
     if (listening && listenerName) {
       send({ listenerName });
@@ -605,7 +576,6 @@ function connect() {
 
     if (typeof event.data !== "string") {
       const bytes = new Uint8Array(event.data);
-
       if (bytes.length < 2) return;
 
       const type = bytes[0];
@@ -618,12 +588,10 @@ function connect() {
       } else if (type === 3) {
         drawMpx(new Uint8Array(body));
       }
-
       return;
     }
 
     let state;
-
     try {
       state = JSON.parse(event.data);
     } catch {
@@ -652,14 +620,23 @@ function connect() {
     ) {
       freq.value = state.frequency;
     }
+
+    if (state.connected === false) {
+      $("connectionStatus").textContent =
+        "Bridge connected; waiting for radio";
+    } else if (state.connected === true) {
+      $("connectionStatus").textContent = "Radio connected";
+    }
   };
 
   ws.onerror = error => {
     console.error("Bridge error:", error);
+    $("connectionStatus").textContent = "Bridge connection error";
   };
 
   ws.onclose = () => {
     console.log("Bridge disconnected");
+    $("connectionStatus").textContent = "Disconnected; retrying...";
     ws = null;
     nextTime = 0;
     reconnect();
@@ -681,16 +658,9 @@ $("chatForm").onsubmit = event => {
   event.preventDefault();
 
   const text = chatInput.value.trim();
+  if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
 
-  if (!text || !ws || ws.readyState !== WebSocket.OPEN) {
-    return;
-  }
-
-  send({
-    listenerName,
-    chat: text
-  });
-
+  send({ listenerName, chat: text });
   chatInput.value = "";
 };
 
@@ -744,7 +714,6 @@ document.addEventListener("wheel", event => {
   event.preventDefault();
 
   const now = Date.now();
-
   if (now - wheelTime < 60) return;
 
   const from = now - wheelTime < 600
@@ -752,7 +721,6 @@ document.addEventListener("wheel", event => {
     : Number(freq.value) || 99.7;
 
   wheelTime = now;
-
   wheelTarget = Math.round(
     (from + (event.deltaY < 0 ? 0.1 : -0.1)) * 100
   ) / 100;
@@ -761,7 +729,6 @@ document.addEventListener("wheel", event => {
 
   freq.blur();
   freq.value = wheelTarget.toFixed(1);
-
   send({ frequency: wheelTarget });
 }, { passive: false });
 
@@ -788,7 +755,6 @@ function playAudio(samples) {
   const source = audio.createBufferSource();
   source.buffer = buffer;
   source.connect(audio.destination);
-
   source.onended = () => source.disconnect();
 
   const now = audio.currentTime;
@@ -810,20 +776,16 @@ recordButton.onclick = () => {
     recordedChunks = [];
     recordedLength = 0;
     recording = true;
-
     recordButton.textContent = "■ Stop";
     recordButton.classList.add("recording");
     return;
   }
 
   recording = false;
-
   recordButton.textContent = "● Record";
   recordButton.classList.remove("recording");
 
-  if (recordedLength > 0) {
-    downloadWav();
-  }
+  if (recordedLength > 0) downloadWav();
 };
 
 function downloadWav() {
@@ -870,11 +832,10 @@ function downloadWav() {
 
   const blob = new Blob([buffer], { type: "audio/wav" });
   const url = URL.createObjectURL(blob);
-
   const a = document.createElement("a");
+
   a.href = url;
   a.download = filename;
-
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -892,14 +853,8 @@ const pen = waterfall.getContext("2d");
 const row = pen.createImageData(1024, 1);
 
 const colors = [
-  "#000000",
-  "#0000FF",
-  "#00FFFF",
-  "#00FF00",
-  "#FFFF00",
-  "#FF0000",
-  "#FF00FF",
-  "#FFFFFF"
+  "#000000", "#0000FF", "#00FFFF", "#00FF00",
+  "#FFFF00", "#FF0000", "#FF00FF", "#FFFFFF"
 ].map(c =>
   [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16))
 );
@@ -959,8 +914,7 @@ mpxBar.addEventListener("pointerdown", event => {
 mpxBar.addEventListener("pointermove", event => {
   if (!grab) return;
 
-  const clamp = (v, max) =>
-    Math.max(0, Math.min(v, max));
+  const clamp = (v, max) => Math.max(0, Math.min(v, max));
 
   mpxWindow.style.left = clamp(
     event.clientX - grab.x,
@@ -981,7 +935,6 @@ function drawMpx(bins) {
   if (mpxWindow.hidden) return;
 
   const g = mpx.getContext("2d");
-
   g.clearRect(0, 0, 1024, 220);
   g.font = '12px "Chivo Mono", monospace';
   g.textAlign = "center";
@@ -992,10 +945,8 @@ function drawMpx(bins) {
     [57, "RDS 57k"]
   ]) {
     const x = (khz / 67) * 1024;
-
     g.fillStyle = "#444";
     g.fillRect(x, 20, 1, 200);
-
     g.fillStyle = "#ffd400";
     g.fillText(name, x, 14);
   }
@@ -1017,7 +968,6 @@ function drawMpx(bins) {
 // ==================== FREQUENCY SCALE ====================
 
 const scale = document.createElement("canvas");
-
 scale.style.cssText =
   "display:block;width:100%;height:100%;cursor:pointer";
 
@@ -1043,7 +993,6 @@ function drawScale() {
   scale.height = h * dpr;
 
   const g = scale.getContext("2d");
-
   g.scale(dpr, dpr);
   g.fillStyle = g.strokeStyle = "#fff";
   g.font = '12px "Chivo Mono", monospace';
@@ -1074,7 +1023,6 @@ function drawScale() {
   }
 
   g.stroke();
-
   g.fillStyle = "#ffd400";
   g.fillRect(w / 2 - 1, 22, 2, h - 22);
 }
@@ -1108,7 +1056,6 @@ function formatUptime(seconds) {
   const hours = Math.floor(seconds / 3600) % 24;
   const minutes = Math.floor(seconds / 60) % 60;
   const secs = Math.floor(seconds) % 60;
-
   const pad = n => String(n).padStart(2, "0");
 
   return (days ? days + "d " : "") +
@@ -1117,14 +1064,13 @@ function formatUptime(seconds) {
 
 async function updateStats() {
   if (statsLoading) return;
-
   statsLoading = true;
 
   try {
-    const response = await fetch("/stats", {
-      cache: "no-store"
-    });
+    const url = getStatsUrl();
+    if (!url) throw new Error("Missing bridge URL");
 
+    const response = await fetch(url, { cache: "no-store" });
     if (!response.ok) throw new Error("Stats unavailable");
 
     const stats = await response.json();
@@ -1136,9 +1082,9 @@ async function updateStats() {
     $("statPlatform").textContent = stats.platform;
     $("statStatus").textContent = "Online";
     $("statStatus").style.color = "#75dc85";
-
-  } catch {
-    $("statStatus").textContent = "Offline";
+  } catch (error) {
+    console.error("Stats error:", error);
+    $("statStatus").textContent = "Unavailable";
     $("statStatus").style.color = "#ff6666";
   } finally {
     statsLoading = false;
