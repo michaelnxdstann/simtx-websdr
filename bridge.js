@@ -72,7 +72,7 @@ function writeConfig(url) {
   try {
     fs.writeFileSync(
       CONFIG,
-      "// The bridge rewrites this file with the current Cloudflare tunnel link.\n" +
+      "// Automatically updated by bridge.js\n" +
       `window.BRIDGE_URL = ${JSON.stringify(url)};\n`
     );
   } catch (error) {
@@ -83,7 +83,7 @@ function writeConfig(url) {
 // ==================== HTTP SERVER ====================
 
 const web = http.createServer((req, res) => {
-  const url = req.url.split("?")[0];
+  const url = (req.url || "/").split("?")[0];
 
   if (url === "/stats") {
     return res.writeHead(200, {
@@ -94,14 +94,16 @@ const web = http.createServer((req, res) => {
 
   const route = url === "/" ? "/index.html" : url;
 
-  if (!Object.hasOwn(FILES, route)) {
+  if (!Object.prototype.hasOwnProperty.call(FILES, route)) {
     return res.writeHead(404).end("Not found");
   }
 
   const [file, type] = FILES[route];
 
   fs.readFile(path.join(__dirname, file), (err, data) => {
-    if (err) return res.writeHead(404).end("File not found");
+    if (err) {
+      return res.writeHead(404).end("File not found");
+    }
 
     res.writeHead(200, {
       "Content-Type": type,
@@ -564,7 +566,7 @@ function packet(type, data) {
   ]);
 }
 
-// ==================== INDIVIDUAL CLIENT CONNECTIONS ====================
+// ==================== CLIENT CONNECTIONS ====================
 
 server.on("connection", ws => {
   const id = nextId++;
@@ -711,7 +713,7 @@ server.on("connection", ws => {
     send(JSON.stringify(state));
   });
 
-  // ==================== FIXED RTL-TCP CONNECTION ====================
+  // ==================== RTL-TCP CONNECTION ====================
 
   function connectRadio() {
     if (closed || stopping) return;
@@ -724,7 +726,6 @@ server.on("connection", ws => {
 
     sock.setNoDelay(true);
 
-    // Timeout applies only until the RTL-TCP handshake completes.
     sock.setTimeout(10000, () => {
       if (!greeted) {
         sock.destroy(new Error("RTL-TCP handshake timed out"));
@@ -749,8 +750,6 @@ server.on("connection", ws => {
         }
 
         greeted = true;
-
-        // Disable the timeout after a successful handshake.
         sock.setTimeout(0);
 
         const gainCount = pending.readUInt32BE(8);
@@ -832,85 +831,85 @@ server.on("connection", ws => {
 // ==================== CLOUDFLARE TUNNEL ====================
 
 function startTunnel() {
-  if (stopping) return;
+  if (stopping || tunnel) return;
 
-  const local = path.join(__dirname, "cloudflared.exe");
-  const program = fs.existsSync(local) ? local : "cloudflared";
+  const program = path.join(__dirname, "cloudflared.exe");
 
-  console.log("Starting tunnel with", program);
+  if (!fs.existsSync(program)) {
+    console.error("cloudflared.exe not found at:", program);
+    return;
+  }
+
+  console.log("Starting:", program);
 
   tunnel = spawn(
     program,
     ["tunnel", "--url", `http://127.0.0.1:${PORT}`],
-    { stdio: ["ignore", "ignore", "pipe"] }
+    {
+      cwd: __dirname,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"]
+    }
   );
 
-  let log = "";
   let linked = false;
-  let missing = false;
-  const recent = [];
+  let log = "";
+  let spawnFailed = false;
 
-  const waiting = setTimeout(() => {
-    console.log(
-      "No tunnel link after 30 s. Last cloudflared messages:\n" +
-      recent.join("\n")
-    );
-  }, 30000);
+  function readOutput(data) {
+    const output = data.toString();
+    process.stdout.write(output);
 
-  tunnel.stderr.on("data", data => {
-    for (const line of String(data).split(/\r?\n/).filter(Boolean)) {
-      recent.push(line);
-
-      if (recent.length > 10) recent.shift();
-
-      if (/ ERR |failed/i.test(line) && !linked) {
-        console.log("cloudflared:", line);
-      }
-    }
-
-    log = (log + data).slice(-4000);
+    log = (log + output).slice(-16000);
 
     const match = log.match(
-      /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/
+      /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/i
     );
 
-    if (match) {
-      const url = match[0].replace("https://", "wss://");
-
+    if (match && !linked) {
       linked = true;
+
+      const publicUrl = match[0];
+      const bridgeUrl = publicUrl.replace("https://", "wss://");
+
+      writeConfig(bridgeUrl);
       clearTimeout(waiting);
-      writeConfig(url);
 
-      console.log("config.js updated:", url);
-      console.log("Public receiver:", match[0]);
-
-      log = "";
+      console.log("\n========================================");
+      console.log("Public receiver:", publicUrl);
+      console.log("WebSocket:", bridgeUrl);
+      console.log("config.js updated.");
+      console.log("========================================");
     }
-  });
+  }
+
+  tunnel.stdout.on("data", readOutput);
+  tunnel.stderr.on("data", readOutput);
+
+  const waiting = setTimeout(() => {
+    if (!linked) {
+      console.log(
+        "No tunnel URL after 30 seconds. " +
+        "Check the Cloudflare output above."
+      );
+    }
+  }, 30000);
 
   tunnel.on("error", error => {
-    missing = error.code === "ENOENT";
-
-    console.log(
-      missing
-        ? "cloudflared not found. LAN receiver is still available."
-        : error.message
-    );
+    spawnFailed = true;
+    clearTimeout(waiting);
+    console.error("Could not start cloudflared.exe:", error.message);
   });
 
   tunnel.on("close", code => {
     clearTimeout(waiting);
+    console.log("cloudflared exited with code:", code);
 
-    if (!missing) {
-      console.log(
-        `cloudflared stopped (code ${code}).\n` +
-        (linked ? "" : recent.join("\n"))
-      );
-    }
-
+    tunnel = null;
     writeConfig("");
 
-    if (!missing && !stopping) {
+    if (!stopping && !spawnFailed) {
+      console.log("Restarting tunnel in 5 seconds...");
       tunnelRetry = setTimeout(startTunnel, 5000);
     }
   });
@@ -933,6 +932,11 @@ process.on("SIGTERM", stop);
 
 // ==================== START ====================
 
+web.on("error", error => {
+  console.error("HTTP server error:", error.message);
+  process.exit(1);
+});
+
 web.listen(PORT, "0.0.0.0", () => {
   console.log("========================================");
   console.log("       BUDAPEST RECEIVER SERVER");
@@ -942,7 +946,10 @@ web.listen(PORT, "0.0.0.0", () => {
 
   for (const interfaces of Object.values(os.networkInterfaces())) {
     for (const address of interfaces || []) {
-      if (address.family === "IPv4" && !address.internal) {
+      if (
+        (address.family === "IPv4" || address.family === 4) &&
+        !address.internal
+      ) {
         console.log(
           `LAN: http://${address.address}:${PORT}/index.html`
         );
