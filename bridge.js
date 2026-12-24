@@ -46,8 +46,6 @@ function getServerStats() {
 
   const elapsedUs = Number(now - lastCpuTime) / 1000;
 
-  // Avoid inaccurate CPU readings when multiple
-  // listeners open their stats panels at once.
   if (elapsedUs >= 1000000) {
     const usedUs =
       (cpu.user - lastCpu.user) +
@@ -71,11 +69,15 @@ function getServerStats() {
 }
 
 function writeConfig(url) {
-  fs.writeFileSync(
-    CONFIG,
-    "// The bridge rewrites this file with the current Cloudflare tunnel link.\n" +
-    `window.BRIDGE_URL = ${JSON.stringify(url)};\n`
-  );
+  try {
+    fs.writeFileSync(
+      CONFIG,
+      "// The bridge rewrites this file with the current Cloudflare tunnel link.\n" +
+      `window.BRIDGE_URL = ${JSON.stringify(url)};\n`
+    );
+  } catch (error) {
+    console.error("Could not write config.js:", error.message);
+  }
 }
 
 // ==================== HTTP SERVER ====================
@@ -709,6 +711,8 @@ server.on("connection", ws => {
     send(JSON.stringify(state));
   });
 
+  // ==================== FIXED RTL-TCP CONNECTION ====================
+
   function connectRadio() {
     if (closed || stopping) return;
 
@@ -718,30 +722,45 @@ server.on("connection", ws => {
     const sock = net.connect(RTL_PORT, RTL_HOST);
     radio = sock;
 
+    sock.setNoDelay(true);
+
+    // Timeout applies only until the RTL-TCP handshake completes.
     sock.setTimeout(10000, () => {
-      sock.destroy(new Error("radio timeout"));
+      if (!greeted) {
+        sock.destroy(new Error("RTL-TCP handshake timed out"));
+      }
     });
 
-    sock.on("error", e => {
-      console.log(name, "radio:", e.message);
+    sock.on("error", error => {
+      console.log(name, "radio:", error.message);
     });
 
     sock.on("data", chunk => {
+      if (closed || stopping || radio !== sock) return;
+
       pending = Buffer.concat([pending, chunk]);
 
       if (!greeted) {
         if (pending.length < 12) return;
 
         if (pending.toString("latin1", 0, 4) !== "RTL0") {
-          sock.destroy(new Error("not rtl_tcp"));
+          sock.destroy(new Error("Server is not RTL-TCP"));
           return;
         }
 
-        state.gains = pending.readUInt32BE(8) || 29;
-        state.gain = Math.min(state.gain, state.gains - 1);
+        greeted = true;
+
+        // Disable the timeout after a successful handshake.
+        sock.setTimeout(0);
+
+        const gainCount = pending.readUInt32BE(8);
+        state.gains = gainCount || 29;
+        state.gain = Math.max(
+          0,
+          Math.min(state.gain, state.gains - 1)
+        );
 
         pending = pending.subarray(12);
-        greeted = true;
 
         dsp = new FM(state.sampleRate);
         rds = null;
@@ -757,15 +776,16 @@ server.on("connection", ws => {
       }
 
       while (pending.length >= dsp.block * 2) {
-        const raw = pending.subarray(0, dsp.block * 2);
-        pending = pending.subarray(dsp.block * 2);
+        const size = dsp.block * 2;
+        const raw = pending.subarray(0, size);
+        pending = pending.subarray(size);
 
         const i = new Float32Array(dsp.block);
         const q = new Float32Array(dsp.block);
 
         for (let n = 0; n < dsp.block; n++) {
-          i[n] = (raw[2 * n] - 127.5) / 127.5;
-          q[n] = (raw[2 * n + 1] - 127.5) / 127.5;
+          i[n] = (raw[n * 2] - 127.5) / 127.5;
+          q[n] = (raw[n * 2 + 1] - 127.5) / 127.5;
         }
 
         send(packet(1, dsp.process(i, q)));
@@ -783,10 +803,15 @@ server.on("connection", ws => {
     });
 
     sock.on("close", () => {
+      if (radio !== sock) return;
+
+      radio = null;
       state.connected = false;
       send(JSON.stringify(state));
 
       if (!closed && !stopping) {
+        console.log(name, "reconnecting in 5 seconds");
+        clearTimeout(retry);
         retry = setTimeout(connectRadio, 5000);
       }
     });
