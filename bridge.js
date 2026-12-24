@@ -64,7 +64,8 @@ function getServerStats() {
     ramMB: Number(
       (process.memoryUsage().rss / 1048576).toFixed(1)
     ),
-    platform: os.platform()
+    platform: os.platform(),
+    status: stopping ? "Offline" : "Online"
   };
 }
 
@@ -85,10 +86,13 @@ function writeConfig(url) {
 const web = http.createServer((req, res) => {
   const url = (req.url || "/").split("?")[0];
 
+  // Allow GitHub Pages to read the bridge statistics.
   if (url === "/stats") {
     return res.writeHead(200, {
       "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store"
+      "Cache-Control": "no-store",
+      "Access-Control-Allow-Origin":
+        "https://michaelnxdstann.github.io"
     }).end(JSON.stringify(getServerStats()));
   }
 
@@ -878,6 +882,7 @@ function startTunnel() {
       console.log("\n========================================");
       console.log("Public receiver:", publicUrl);
       console.log("WebSocket:", bridgeUrl);
+      console.log("Stats:", publicUrl + "/stats");
       console.log("config.js updated.");
       console.log("========================================");
     }
