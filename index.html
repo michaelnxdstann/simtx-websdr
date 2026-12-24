@@ -371,7 +371,6 @@ const chatInput = $("chatInput");
 let ws = null;
 let reconnectTimer = null;
 let listening = false;
-
 let listenerName = "";
 
 try {
@@ -422,7 +421,7 @@ $("listenForm").onsubmit = async event => {
   $("listenOverlay").hidden = true;
   $("chatName").textContent = "Chat — " + listenerName;
 
-  send({ listenerName: listenerName });
+  send({ listenerName });
 };
 
 // ==================== CONNECTION ====================
@@ -488,11 +487,12 @@ function connect() {
   ws.onopen = () => {
     console.log("Bridge connected");
 
-    send({ agc: false, gain: 0 });
-
+    // Register the cached name on every reconnect.
     if (listening && listenerName) {
-      send({ listenerName: listenerName });
+      send({ listenerName });
     }
+
+    send({ agc: false, gain: 0 });
   };
 
   ws.onmessage = event => {
@@ -537,6 +537,9 @@ function connect() {
       return;
     }
 
+    // Ignore chatName here. The header already uses the
+    // locally cached name, even before registration finishes.
+
     if (state.sampleRate) {
       rate.value = state.sampleRate;
     }
@@ -577,18 +580,24 @@ $("chatForm").onsubmit = event => {
 
   const text = chatInput.value.trim();
 
-  if (text && ws && ws.readyState === WebSocket.OPEN) {
-    send({ chat: text });
-    chatInput.value = "";
+  if (!text || !ws || ws.readyState !== WebSocket.OPEN) {
+    return;
   }
+
+  send({
+    listenerName,
+    chat: text
+  });
+
+  chatInput.value = "";
 };
 
 function addChat(name, text) {
   const p = document.createElement("p");
   const b = document.createElement("b");
 
-  b.textContent = name + ": ";
-  p.append(b, document.createTextNode(text));
+  b.textContent = (name || "Listener") + ": ";
+  p.append(b, document.createTextNode(text || ""));
   chatLog.append(p);
 
   while (chatLog.children.length > 100) {
