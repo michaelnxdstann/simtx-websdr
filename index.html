@@ -144,7 +144,8 @@ input, select {
 #nameInput[hidden],
 #chatPanel[hidden],
 #mpxWindow[hidden],
-#statsPanel[hidden] {
+#statsPanel[hidden],
+#statError[hidden] {
   display: none;
 }
 
@@ -262,7 +263,7 @@ input, select {
   position: fixed;
   top: 110px;
   right: 12px;
-  width: min(280px, 95vw);
+  width: min(340px, 95vw);
   background: #222;
   border: 1px solid #777;
   z-index: 30;
@@ -288,6 +289,16 @@ input, select {
 
 #statStatus {
   color: #75dc85;
+}
+
+#statError {
+  margin-top: 8px;
+  padding: 8px;
+  background: #352525;
+  color: #ffaaaa;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 850px) {
@@ -404,6 +415,7 @@ input, select {
       <div>Bridge RAM <span id="statRAM">—</span></div>
       <div>Platform <span id="statPlatform">—</span></div>
       <div>Status <span id="statStatus">—</span></div>
+      <p id="statError" role="status" hidden></p>
     </div>
   </div>
 </main>
@@ -477,6 +489,7 @@ $("listenForm").onsubmit = async event => {
     await audio.resume();
   } catch (error) {
     console.error(error);
+    $("connectionStatus").textContent = "Could not start audio.";
     return;
   }
 
@@ -497,17 +510,14 @@ function send(data) {
 }
 
 function getBridgeUrl() {
-  // GitHub Pages must connect to the Cloudflare tunnel.
   if (location.hostname.endsWith(".github.io")) {
     return (window.BRIDGE_URL || "").trim();
   }
 
-  // Local and LAN access connect directly to bridge.js.
   if (location.protocol === "http:") {
     return "ws://" + location.host;
   }
 
-  // The Cloudflare page connects to its own host.
   if (location.protocol === "https:") {
     return "wss://" + location.host;
   }
@@ -1052,40 +1062,95 @@ let statsTimer = null;
 let statsLoading = false;
 
 function formatUptime(seconds) {
-  const days = Math.floor(seconds / 86400);
-  const hours = Math.floor(seconds / 3600) % 24;
-  const minutes = Math.floor(seconds / 60) % 60;
-  const secs = Math.floor(seconds) % 60;
+  const total = Number(seconds);
+
+  if (!Number.isFinite(total) || total < 0) return "—";
+
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor(total / 3600) % 24;
+  const minutes = Math.floor(total / 60) % 60;
+  const secs = Math.floor(total) % 60;
   const pad = n => String(n).padStart(2, "0");
 
   return (days ? days + "d " : "") +
     `${pad(hours)}:${pad(minutes)}:${pad(secs)}`;
 }
 
+function formatNumber(value, decimals, suffix) {
+  if (value === null || value === undefined || value === "") {
+    return "—";
+  }
+
+  const number = Number(value);
+
+  return Number.isFinite(number)
+    ? number.toFixed(decimals) + suffix
+    : "—";
+}
+
+function showStatsError(message) {
+  $("statStatus").textContent = "Unavailable";
+  $("statStatus").style.color = "#ff6666";
+  $("statError").textContent = message;
+  $("statError").hidden = false;
+}
+
 async function updateStats() {
   if (statsLoading) return;
   statsLoading = true;
 
+  let stage = "Bridge URL";
+
   try {
     const url = getStatsUrl();
-    if (!url) throw new Error("Missing bridge URL");
 
-    const response = await fetch(url, { cache: "no-store" });
-    if (!response.ok) throw new Error("Stats unavailable");
+    if (!url) {
+      throw new Error("Missing BRIDGE_URL in config.js");
+    }
+
+    stage = "Fetch";
+
+    const response = await fetch(url, {
+      cache: "no-store",
+      mode: "cors",
+      credentials: "omit"
+    });
+
+    if (!response.ok) {
+      throw new Error("HTTP " + response.status);
+    }
+
+    stage = "JSON";
 
     const stats = await response.json();
 
-    $("statListeners").textContent = stats.listeners;
+    if (!stats || typeof stats !== "object" || Array.isArray(stats)) {
+      throw new Error("Expected a JSON object");
+    }
+
+    $("statListeners").textContent = stats.listeners ?? "—";
     $("statUptime").textContent = formatUptime(stats.uptime);
-    $("statCPU").textContent = stats.cpu.toFixed(1) + "%";
-    $("statRAM").textContent = stats.ramMB.toFixed(1) + " MB";
-    $("statPlatform").textContent = stats.platform;
+    $("statCPU").textContent = formatNumber(stats.cpu, 1, "%");
+    $("statRAM").textContent = formatNumber(stats.ramMB, 1, " MB");
+    $("statPlatform").textContent = stats.platform ?? "—";
+
     $("statStatus").textContent = "Online";
     $("statStatus").style.color = "#75dc85";
+    $("statError").hidden = true;
+    $("statError").textContent = "";
   } catch (error) {
     console.error("Stats error:", error);
-    $("statStatus").textContent = "Unavailable";
-    $("statStatus").style.color = "#ff6666";
+
+    let message = stage + ": " + error.message;
+
+    if (stage === "Fetch" && error instanceof TypeError) {
+      message +=
+        ". The browser could not read the response. " +
+        "Possible causes include CORS or a connection error. " +
+        "Check the Console for the browser's error message.";
+    }
+
+    showStatsError(message);
   } finally {
     statsLoading = false;
   }
