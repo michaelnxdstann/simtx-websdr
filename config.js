@@ -1,2 +1,2 @@
-// The bridge rewrites this file with the current Cloudflare tunnel link.
-window.BRIDGE_URL = "wss://bundle-gage-jury-microwave.trycloudflare.com";
+// Automatically updated by bridge.js
+window.BRIDGE_URL = "wss://post-sets-simulation-loans.trycloudflare.com";
