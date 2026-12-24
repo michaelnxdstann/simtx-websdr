@@ -1,6 +1,7 @@
 const fs = require("fs");
 const http = require("http");
 const net = require("net");
+const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
 const { WebSocketServer } = require("ws");
@@ -19,6 +20,7 @@ const RATES = [
 const FILES = {
   "/index.html": ["index.html", "text/html; charset=utf-8"],
   "/config.js": ["config.js", "text/javascript"],
+  "/icon.png": ["icon.png", "image/png"],
   "/assets/BDP.png": ["assets/BDP.png", "image/png"],
   "/assets/background.png": ["assets/background.png", "image/png"],
   "/BDP.png": ["assets/BDP.png", "image/png"],
@@ -32,6 +34,42 @@ let nextId = 1;
 
 const clients = new Map();
 
+// ==================== SERVER STATS ====================
+
+let lastCpu = process.cpuUsage();
+let lastCpuTime = process.hrtime.bigint();
+let cpuPercent = 0;
+
+function getServerStats() {
+  const now = process.hrtime.bigint();
+  const cpu = process.cpuUsage();
+
+  const elapsedUs = Number(now - lastCpuTime) / 1000;
+
+  // Avoid inaccurate CPU readings when multiple
+  // listeners open their stats panels at once.
+  if (elapsedUs >= 1000000) {
+    const usedUs =
+      (cpu.user - lastCpu.user) +
+      (cpu.system - lastCpu.system);
+
+    cpuPercent = (usedUs / elapsedUs) * 100;
+
+    lastCpu = cpu;
+    lastCpuTime = now;
+  }
+
+  return {
+    listeners: clients.size,
+    uptime: Math.floor(process.uptime()),
+    cpu: Number(cpuPercent.toFixed(1)),
+    ramMB: Number(
+      (process.memoryUsage().rss / 1048576).toFixed(1)
+    ),
+    platform: os.platform()
+  };
+}
+
 function writeConfig(url) {
   fs.writeFileSync(
     CONFIG,
@@ -44,13 +82,12 @@ function writeConfig(url) {
 
 const web = http.createServer((req, res) => {
   const url = req.url.split("?")[0];
-  const host = (req.headers.host || "").split(":")[0].toLowerCase();
 
-  if (url === "/" && (host === "localhost" || host === "127.0.0.1")) {
+  if (url === "/stats") {
     return res.writeHead(200, {
-      "Content-Type": "text/plain; charset=utf-8",
+      "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store"
-    }).end("bridge running");
+    }).end(JSON.stringify(getServerStats()));
   }
 
   const route = url === "/" ? "/index.html" : url;
@@ -570,7 +607,6 @@ server.on("connection", ws => {
     if (!state.agc) command(0x0d, state.gain);
   }
 
-  // Save the name supplied by this listener's browser.
   function registerName(value) {
     if (typeof value !== "string") return;
 
@@ -605,7 +641,6 @@ server.on("connection", ws => {
 
     if (!req || typeof req !== "object") return;
 
-    // Register the name BEFORE processing chat.
     if (typeof req.listenerName === "string") {
       registerName(req.listenerName);
     }
@@ -628,7 +663,6 @@ server.on("connection", ws => {
       return;
     }
 
-    // Name registration alone must not change radio settings.
     if (
       typeof req.listenerName === "string" &&
       req.frequency === undefined &&
@@ -834,7 +868,7 @@ function startTunnel() {
 
     console.log(
       missing
-        ? "cloudflared not found. The bridge works on this computer only."
+        ? "cloudflared not found. LAN receiver is still available."
         : error.message
     );
   });
@@ -874,10 +908,25 @@ process.on("SIGTERM", stop);
 
 // ==================== START ====================
 
-web.listen(PORT, "127.0.0.1", () => {
-  console.log("Bridge running");
-  console.log(`Status: http://localhost:${PORT}`);
-  console.log(`Receiver: http://localhost:${PORT}/index.html`);
+web.listen(PORT, "0.0.0.0", () => {
+  console.log("========================================");
+  console.log("       BUDAPEST RECEIVER SERVER");
+  console.log("========================================");
+
+  console.log(`Local: http://localhost:${PORT}/index.html`);
+
+  for (const interfaces of Object.values(os.networkInterfaces())) {
+    for (const address of interfaces || []) {
+      if (address.family === "IPv4" && !address.internal) {
+        console.log(
+          `LAN: http://${address.address}:${PORT}/index.html`
+        );
+      }
+    }
+  }
+
+  console.log("Stats: http://localhost:" + PORT + "/stats");
+  console.log("========================================");
 
   writeConfig("");
   startTunnel();
