@@ -64,7 +64,6 @@ h1 {
 
 .rds b {
   font-size: 22px;
-  white-space: pre;
 }
 
 .rds div {
@@ -128,6 +127,54 @@ input, select {
   min-height: 0;
   cursor: pointer;
   background: url("assets/background.png") center / 100% 100%;
+}
+
+/* LISTENER LOGIN */
+
+#listenOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #000b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#listenOverlay[hidden] {
+  display: none;
+}
+
+#listenBox {
+  background: #222;
+  border: 1px solid #777;
+  padding: 25px;
+  width: 340px;
+  max-width: 90vw;
+  text-align: center;
+  box-shadow: 0 5px 25px #0008;
+}
+
+#listenTitle {
+  font-size: 21px;
+  margin-bottom: 18px;
+}
+
+#nameInput {
+  margin-bottom: 12px;
+  height: 38px;
+  font-size: 16px;
+  padding: 8px;
+}
+
+#listenButton {
+  width: 100%;
+  padding: 12px;
+  font-size: 16px;
+}
+
+#nameInput[hidden] {
+  display: none;
 }
 
 /* CHAT */
@@ -292,63 +339,99 @@ input, select {
 
 </main>
 
+<div id="listenOverlay">
+  <div id="listenBox">
+    <div id="listenTitle">Enter Your Name To Listen</div>
+
+    <form id="listenForm">
+      <input id="nameInput" type="text"
+        placeholder="Your name..."
+        maxlength="24"
+        autocomplete="nickname">
+
+      <button id="listenButton" type="submit">
+        Listen
+      </button>
+    </form>
+  </div>
+</div>
+
 <script src="config.js"></script>
 
 <script>
-const rate = document.getElementById("rate");
-const freq = document.getElementById("freq");
-const chatPanel = document.getElementById("chatPanel");
-const chatLog = document.getElementById("chatLog");
-const chatInput = document.getElementById("chatInput");
-const recordButton = document.getElementById("recordButton");
+const $ = id => document.getElementById(id);
+
+const rate = $("rate");
+const freq = $("freq");
+const recordButton = $("recordButton");
+const chatPanel = $("chatPanel");
+const chatLog = $("chatLog");
+const chatInput = $("chatInput");
 
 let ws = null;
 let reconnectTimer = null;
+let listening = false;
+
+let listenerName = "";
+
+try {
+  listenerName = localStorage.getItem("BDP_ListenerName") || "";
+} catch {}
+
+const WAV_RATE = 48000;
+const audio = new AudioContext({ sampleRate: WAV_RATE });
+
+let nextTime = 0;
+let recording = false;
+let recordedChunks = [];
+let recordedLength = 0;
+
+// ==================== LISTENER LOGIN ====================
+
+if (listenerName) {
+  $("listenTitle").textContent = "Click To Listen";
+  $("nameInput").hidden = true;
+  $("listenButton").textContent = "Click To Listen";
+} else {
+  $("nameInput").required = true;
+}
+
+$("listenForm").onsubmit = async event => {
+  event.preventDefault();
+
+  if (!listenerName) {
+    const name = $("nameInput").value.trim();
+
+    if (!name) return;
+
+    listenerName = name;
+
+    try {
+      localStorage.setItem("BDP_ListenerName", listenerName);
+    } catch {}
+  }
+
+  try {
+    await audio.resume();
+  } catch (error) {
+    console.error(error);
+    return;
+  }
+
+  listening = true;
+  $("listenOverlay").hidden = true;
+  $("chatName").textContent = "Chat — " + listenerName;
+
+  send({ listenerName: listenerName });
+};
+
+// ==================== CONNECTION ====================
 
 function send(data) {
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(data));
   }
 }
-
-// ==================== CHAT ====================
-
-document.getElementById("chatToggle").onclick = () => {
-  chatPanel.hidden = !chatPanel.hidden;
-  if (!chatPanel.hidden) chatInput.focus();
-};
-
-document.getElementById("chatClose").onclick = () => {
-  chatPanel.hidden = true;
-};
-
-document.getElementById("chatForm").onsubmit = e => {
-  e.preventDefault();
-
-  const text = chatInput.value.trim();
-
-  if (text && ws && ws.readyState === WebSocket.OPEN) {
-    send({ chat: text });
-    chatInput.value = "";
-  }
-};
-
-function addChat(name, text) {
-  const p = document.createElement("p");
-  const b = document.createElement("b");
-
-  b.textContent = name + ": ";
-  p.append(b, document.createTextNode(text));
-  chatLog.append(p);
-
-  while (chatLog.children.length > 100) {
-    chatLog.firstChild.remove();
-  }
-
-  chatLog.scrollTop = chatLog.scrollHeight;
-}
-
-// ==================== CONNECTION ====================
 
 function getBridgeUrl() {
   const local =
@@ -368,7 +451,6 @@ function reconnect() {
 
   reconnectTimer = setTimeout(() => {
     const script = document.createElement("script");
-
     script.src = "config.js?" + Date.now();
 
     script.onload = script.onerror = () => {
@@ -389,7 +471,6 @@ function connect() {
   const url = getBridgeUrl();
 
   if (!url) {
-    console.error("Missing bridge URL");
     reconnect();
     return;
   }
@@ -407,17 +488,25 @@ function connect() {
   ws.onopen = () => {
     console.log("Bridge connected");
 
-    // Fixed gain, no visible gain controls.
     send({ agc: false, gain: 0 });
+
+    if (listening && listenerName) {
+      send({ listenerName: listenerName });
+    }
   };
 
   ws.onmessage = event => {
+    if (!listening) return;
+
     if (typeof event.data !== "string") {
       const bytes = new Uint8Array(event.data);
+
+      if (bytes.length < 2) return;
+
       const type = bytes[0];
       const body = event.data.slice(2);
 
-      if (type === 1) {
+      if (type === 1 && body.byteLength % 2 === 0) {
         playAudio(new Int16Array(body));
       } else if (type === 2) {
         drawRow(new Uint8Array(body));
@@ -436,12 +525,6 @@ function connect() {
       return;
     }
 
-    if (state.chatName) {
-      document.getElementById("chatName").textContent =
-        "Chat — " + state.chatName;
-      return;
-    }
-
     if (state.chat) {
       addChat(state.chat.name, state.chat.text);
       return;
@@ -449,8 +532,7 @@ function connect() {
 
     if (state.rds) {
       for (const key of ["ps", "pi", "rt"]) {
-        document.getElementById(key).textContent =
-          state.rds[key] || "";
+        $(key).textContent = state.rds[key] || "";
       }
       return;
     }
@@ -479,11 +561,48 @@ function connect() {
   };
 }
 
+// ==================== CHAT ====================
+
+$("chatToggle").onclick = () => {
+  chatPanel.hidden = !chatPanel.hidden;
+  if (!chatPanel.hidden) chatInput.focus();
+};
+
+$("chatClose").onclick = () => {
+  chatPanel.hidden = true;
+};
+
+$("chatForm").onsubmit = event => {
+  event.preventDefault();
+
+  const text = chatInput.value.trim();
+
+  if (text && ws && ws.readyState === WebSocket.OPEN) {
+    send({ chat: text });
+    chatInput.value = "";
+  }
+};
+
+function addChat(name, text) {
+  const p = document.createElement("p");
+  const b = document.createElement("b");
+
+  b.textContent = name + ": ";
+  p.append(b, document.createTextNode(text));
+  chatLog.append(p);
+
+  while (chatLog.children.length > 100) {
+    chatLog.firstChild.remove();
+  }
+
+  chatLog.scrollTop = chatLog.scrollHeight;
+}
+
 // ==================== SAMPLE RATE ====================
 
-rate.addEventListener("change", () => {
+rate.onchange = () => {
   send({ sampleRate: Number(rate.value) });
-});
+};
 
 // ==================== FREQUENCY ====================
 
@@ -503,6 +622,7 @@ let wheelTime = 0;
 
 document.addEventListener("wheel", event => {
   if (
+    !listening ||
     event.target.closest(
       "input, select, button, #chatPanel, #mpxWindow"
     ) ||
@@ -536,24 +656,9 @@ document.addEventListener("wheel", event => {
 
 // ==================== AUDIO ====================
 
-const WAV_RATE = 48000;
-const audio = new AudioContext({ sampleRate: WAV_RATE });
-
-let nextTime = 0;
-let recording = false;
-let recordedChunks = [];
-let recordedLength = 0;
-
-function unlock() {
-  if (audio.state !== "running") {
-    audio.resume().catch(console.error);
-  }
-}
-
-document.addEventListener("pointerdown", unlock);
-document.addEventListener("keydown", unlock);
-
 function playAudio(samples) {
+  if (!listening || samples.length === 0) return;
+
   if (recording) {
     recordedChunks.push(new Int16Array(samples));
     recordedLength += samples.length;
@@ -562,9 +667,7 @@ function playAudio(samples) {
   if (audio.state !== "running") return;
 
   const buffer = audio.createBuffer(
-    1,
-    samples.length,
-    WAV_RATE
+    1, samples.length, WAV_RATE
   );
 
   buffer.getChannelData(0).set(
@@ -572,7 +675,6 @@ function playAudio(samples) {
   );
 
   const source = audio.createBufferSource();
-
   source.buffer = buffer;
   source.connect(audio.destination);
 
@@ -589,7 +691,7 @@ function playAudio(samples) {
 // ==================== WAV RECORDING ====================
 
 recordButton.onclick = () => {
-  unlock();
+  if (!listening) return;
 
   if (!recording) {
     recordedChunks = [];
@@ -598,7 +700,6 @@ recordButton.onclick = () => {
 
     recordButton.textContent = "■ Stop";
     recordButton.classList.add("recording");
-
     return;
   }
 
@@ -609,8 +710,6 @@ recordButton.onclick = () => {
 
   if (recordedLength > 0) {
     downloadWav();
-  } else {
-    console.warn("No audio received.");
   }
 };
 
@@ -627,10 +726,8 @@ function downloadWav() {
 
   writeString(0, "RIFF");
   view.setUint32(4, 36 + dataSize, true);
-
   writeString(8, "WAVE");
   writeString(12, "fmt ");
-
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true);
   view.setUint16(22, 1, true);
@@ -638,7 +735,6 @@ function downloadWav() {
   view.setUint32(28, WAV_RATE * 2, true);
   view.setUint16(32, 2, true);
   view.setUint16(34, 16, true);
-
   writeString(36, "data");
   view.setUint32(40, dataSize, true);
 
@@ -663,7 +759,6 @@ function downloadWav() {
   const url = URL.createObjectURL(blob);
 
   const a = document.createElement("a");
-
   a.href = url;
   a.download = filename;
 
@@ -709,9 +804,12 @@ const palette = Array.from({ length: 256 }, (_, v) => {
 });
 
 function drawRow(bins) {
-  bins.forEach((v, i) => {
-    if (i < 1024) row.data.set(palette[v], i * 4);
-  });
+  row.data.fill(0);
+
+  for (let i = 0; i < 1024; i++) {
+    const index = Math.floor(i * bins.length / 1024);
+    row.data.set(palette[bins[index] || 0], i * 4);
+  }
 
   pen.drawImage(waterfall, 0, 1);
   pen.putImageData(row, 0, 0);
@@ -719,10 +817,10 @@ function drawRow(bins) {
 
 // ==================== MPX ====================
 
-const mpx = document.getElementById("mpx");
-const mpxWindow = document.getElementById("mpxWindow");
-const mpxBar = document.getElementById("mpxBar");
-const mpxButton = document.getElementById("mpxButton");
+const mpx = $("mpx");
+const mpxWindow = $("mpxWindow");
+const mpxBar = $("mpxBar");
+const mpxButton = $("mpxButton");
 
 function showMpx(show) {
   mpxWindow.hidden = !show;
@@ -730,10 +828,7 @@ function showMpx(show) {
 }
 
 mpxButton.onclick = () => showMpx(mpxWindow.hidden);
-
-document.getElementById("mpxClose").onclick = () => {
-  showMpx(false);
-};
+$("mpxClose").onclick = () => showMpx(false);
 
 let grab = null;
 
@@ -829,6 +924,8 @@ function drawScale() {
   const h = scale.clientHeight;
   const dpr = window.devicePixelRatio || 1;
 
+  if (!w || !h) return;
+
   scale.width = w * dpr;
   scale.height = h * dpr;
 
@@ -870,6 +967,8 @@ function drawScale() {
 }
 
 function tune(event) {
+  if (!listening) return;
+
   const rect = event.currentTarget.getBoundingClientRect();
   const position = (event.clientX - rect.left) / rect.width;
 
@@ -889,10 +988,8 @@ waterfall.addEventListener("click", tune);
 // ==================== START ====================
 
 setInterval(drawScale, 250);
-
 drawScale();
 connect();
 </script>
-
 </body>
 </html>
