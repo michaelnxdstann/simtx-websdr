@@ -40,6 +40,8 @@ function writeConfig(url) {
   );
 }
 
+// ==================== HTTP SERVER ====================
+
 const web = http.createServer((req, res) => {
   const url = req.url.split("?")[0];
   const host = (req.headers.host || "").split(":")[0].toLowerCase();
@@ -74,6 +76,8 @@ const server = new WebSocketServer({
   maxPayload: 4096
 });
 
+// ==================== CHAT ====================
+
 function chatBroadcast(data) {
   const msg = JSON.stringify(data);
 
@@ -84,7 +88,7 @@ function chatBroadcast(data) {
   }
 }
 
-// ---------- Signal processing ----------
+// ==================== SIGNAL PROCESSING ====================
 
 function decimator(cutoff, rate, factor, length = 101) {
   const taps = new Float32Array(length);
@@ -258,7 +262,7 @@ function spectrum(i, q) {
   );
 }
 
-// ---------- RDS decoder ----------
+// ==================== RDS DECODER ====================
 
 const OFFSETS = {
   A: 0x0fc,
@@ -484,7 +488,7 @@ class RDS {
   }
 }
 
-// ---------- MPX spectrum ----------
+// ==================== MPX SPECTRUM ====================
 
 function mpxSpectrum(mpx, rate) {
   const power = new Float64Array(1024);
@@ -521,11 +525,11 @@ function packet(type, data) {
   ]);
 }
 
-// ---------- Individual client connections ----------
+// ==================== INDIVIDUAL CLIENT CONNECTIONS ====================
 
 server.on("connection", ws => {
   const id = nextId++;
-  const name = "Listener " + id;
+  let name = "Listener " + id;
 
   clients.set(ws, name);
 
@@ -566,6 +570,25 @@ server.on("connection", ws => {
     if (!state.agc) command(0x0d, state.gain);
   }
 
+  // Save the name supplied by this listener's browser.
+  function registerName(value) {
+    if (typeof value !== "string") return;
+
+    const newName = value
+      .replace(/[\x00-\x1F\x7F]/g, "")
+      .trim()
+      .slice(0, 24);
+
+    if (!newName || newName === name) return;
+
+    name = newName;
+    clients.set(ws, name);
+
+    console.log("Listener registered:", name);
+
+    send(JSON.stringify({ chatName: name }));
+  }
+
   send(JSON.stringify(state));
   send(JSON.stringify({ chatName: name }));
 
@@ -582,17 +605,37 @@ server.on("connection", ws => {
 
     if (!req || typeof req !== "object") return;
 
+    // Register the name BEFORE processing chat.
+    if (typeof req.listenerName === "string") {
+      registerName(req.listenerName);
+    }
+
     if (typeof req.chat === "string") {
       const msg = req.chat.trim().slice(0, 300);
       const now = Date.now();
 
       if (msg && (!ws.lastChat || now - ws.lastChat >= 1000)) {
         ws.lastChat = now;
-        chatBroadcast({ chat: { name, text: msg } });
+
+        chatBroadcast({
+          chat: {
+            name,
+            text: msg
+          }
+        });
       }
 
       return;
     }
+
+    // Name registration alone must not change radio settings.
+    if (
+      typeof req.listenerName === "string" &&
+      req.frequency === undefined &&
+      req.sampleRate === undefined &&
+      req.agc === undefined &&
+      req.gain === undefined
+    ) return;
 
     const frequency = Number(req.frequency ?? state.frequency);
     const sampleRate = Number(req.sampleRate ?? state.sampleRate);
@@ -727,7 +770,7 @@ server.on("connection", ws => {
   connectRadio();
 });
 
-// ---------- Cloudflare tunnel ----------
+// ==================== CLOUDFLARE TUNNEL ====================
 
 function startTunnel() {
   if (stopping) return;
@@ -814,6 +857,8 @@ function startTunnel() {
   });
 }
 
+// ==================== SHUTDOWN ====================
+
 function stop() {
   stopping = true;
   clearTimeout(tunnelRetry);
@@ -826,6 +871,8 @@ function stop() {
 
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
+
+// ==================== START ====================
 
 web.listen(PORT, "127.0.0.1", () => {
   console.log("Bridge running");
