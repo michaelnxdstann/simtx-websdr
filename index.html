@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Budapest Receiver</title>
 
+<link rel="icon" type="image/png" href="/icon.png">
+
 <link href="https://fonts.googleapis.com/css2?family=Chivo+Mono:wght@400;500;700&family=Open+Sans:wght@400;600&display=swap" rel="stylesheet">
 
 <style>
@@ -28,7 +30,7 @@ main {
 }
 
 header {
-  height: 99px;
+  min-height: 99px;
   flex: none;
   background: #1e1e1e;
   display: flex;
@@ -78,7 +80,7 @@ button {
   padding: 8px 12px;
 }
 
-#recordButton, #chatToggle, #mpxButton {
+#recordButton, #chatToggle, #mpxButton, #statsToggle {
   flex: none;
   margin-right: 8px;
 }
@@ -270,6 +272,92 @@ input, select {
   width: 100%;
   height: 220px;
 }
+
+/* SERVER STATS */
+
+#statsPanel {
+  position: fixed;
+  top: 110px;
+  right: 12px;
+  width: min(280px, 95vw);
+  background: #222;
+  border: 1px solid #777;
+  z-index: 30;
+  box-shadow: 0 4px 20px #0008;
+  font-family: "Chivo Mono", monospace;
+}
+
+#statsPanel[hidden] {
+  display: none;
+}
+
+#statsHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #444;
+  padding: 6px 10px;
+}
+
+#statsBody {
+  padding: 10px;
+  font-size: 13px;
+}
+
+#statsBody div {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px 0;
+  gap: 8px;
+}
+
+#statsBody span {
+  text-align: right;
+}
+
+#statStatus {
+  color: #75dc85;
+}
+
+@media (max-width: 850px) {
+  header {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px;
+  }
+
+  .rds {
+    margin-left: 0;
+    min-width: 80px;
+  }
+
+  .logo {
+    width: 48px;
+    height: 48px;
+    margin-right: 5px;
+  }
+
+  h1 {
+    font-size: 18px;
+  }
+
+  .place {
+    font-size: 14px;
+  }
+
+  .readouts {
+    width: 120px;
+  }
+
+  #recordButton, #chatToggle, #mpxButton, #statsToggle {
+    margin-right: 0;
+  }
+
+  #statsPanel {
+    top: auto;
+    bottom: 12px;
+  }
+}
 </style>
 </head>
 
@@ -292,6 +380,7 @@ input, select {
   <button id="recordButton">● Record</button>
   <button id="chatToggle">Chat</button>
   <button id="mpxButton">View MPX</button>
+  <button id="statsToggle">Server Stats</button>
 
   <div class="readouts">
     <label for="rate">Sample Rate</label>
@@ -314,6 +403,8 @@ input, select {
 
 <canvas class="screen" width="1024" height="500"></canvas>
 
+<!-- CHAT -->
+
 <div id="chatPanel" hidden>
   <div id="chatHead">
     <span id="chatName">Chat</span>
@@ -329,6 +420,8 @@ input, select {
   </form>
 </div>
 
+<!-- MPX -->
+
 <div id="mpxWindow" hidden>
   <div id="mpxBar">
     MPX (0–67 kHz)
@@ -337,7 +430,27 @@ input, select {
   <canvas id="mpx" width="1024" height="220"></canvas>
 </div>
 
+<!-- SERVER STATS -->
+
+<div id="statsPanel" hidden>
+  <div id="statsHead">
+    <b>Server Stats</b>
+    <button id="statsClose">✕</button>
+  </div>
+
+  <div id="statsBody">
+    <div>Listeners <span id="statListeners">—</span></div>
+    <div>Uptime <span id="statUptime">—</span></div>
+    <div>Bridge CPU <span id="statCPU">—</span></div>
+    <div>Bridge RAM <span id="statRAM">—</span></div>
+    <div>Platform <span id="statPlatform">—</span></div>
+    <div>Status <span id="statStatus">—</span></div>
+  </div>
+</div>
+
 </main>
+
+<!-- LISTENER LOGIN -->
 
 <div id="listenOverlay">
   <div id="listenBox">
@@ -433,13 +546,14 @@ function send(data) {
 }
 
 function getBridgeUrl() {
-  const local =
-    location.hostname === "localhost" ||
-    location.hostname === "127.0.0.1";
+  // Direct connection for localhost and LAN devices.
+  if (location.protocol === "http:") {
+    return "ws://" + location.host;
+  }
 
-  if (local) {
-    return (location.protocol === "https:" ? "wss://" : "ws://")
-      + location.host;
+  // Public HTTPS connection through Cloudflare.
+  if (location.protocol === "https:") {
+    return "wss://" + location.host;
   }
 
   return window.BRIDGE_URL || "";
@@ -449,15 +563,7 @@ function reconnect() {
   clearTimeout(reconnectTimer);
 
   reconnectTimer = setTimeout(() => {
-    const script = document.createElement("script");
-    script.src = "config.js?" + Date.now();
-
-    script.onload = script.onerror = () => {
-      script.remove();
-      connect();
-    };
-
-    document.body.appendChild(script);
+    connect();
   }, 3000);
 }
 
@@ -487,7 +593,6 @@ function connect() {
   ws.onopen = () => {
     console.log("Bridge connected");
 
-    // Register the cached name on every reconnect.
     if (listening && listenerName) {
       send({ listenerName });
     }
@@ -536,9 +641,6 @@ function connect() {
       }
       return;
     }
-
-    // Ignore chatName here. The header already uses the
-    // locally cached name, even before registration finishes.
 
     if (state.sampleRate) {
       rate.value = state.sampleRate;
@@ -633,7 +735,7 @@ document.addEventListener("wheel", event => {
   if (
     !listening ||
     event.target.closest(
-      "input, select, button, #chatPanel, #mpxWindow"
+      "input, select, button, #chatPanel, #mpxWindow, #statsPanel"
     ) ||
     event.ctrlKey ||
     !event.deltaY
@@ -686,6 +788,8 @@ function playAudio(samples) {
   const source = audio.createBufferSource();
   source.buffer = buffer;
   source.connect(audio.destination);
+
+  source.onended = () => source.disconnect();
 
   const now = audio.currentTime;
 
@@ -813,7 +917,7 @@ const palette = Array.from({ length: 256 }, (_, v) => {
 });
 
 function drawRow(bins) {
-  row.data.fill(0);
+  if (!bins.length) return;
 
   for (let i = 0; i < 1024; i++) {
     const index = Math.floor(i * bins.length / 1024);
@@ -993,6 +1097,71 @@ function tune(event) {
 
 scale.addEventListener("click", tune);
 waterfall.addEventListener("click", tune);
+
+// ==================== SERVER STATS ====================
+
+let statsTimer = null;
+let statsLoading = false;
+
+function formatUptime(seconds) {
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor(seconds / 3600) % 24;
+  const minutes = Math.floor(seconds / 60) % 60;
+  const secs = Math.floor(seconds) % 60;
+
+  const pad = n => String(n).padStart(2, "0");
+
+  return (days ? days + "d " : "") +
+    `${pad(hours)}:${pad(minutes)}:${pad(secs)}`;
+}
+
+async function updateStats() {
+  if (statsLoading) return;
+
+  statsLoading = true;
+
+  try {
+    const response = await fetch("/stats", {
+      cache: "no-store"
+    });
+
+    if (!response.ok) throw new Error("Stats unavailable");
+
+    const stats = await response.json();
+
+    $("statListeners").textContent = stats.listeners;
+    $("statUptime").textContent = formatUptime(stats.uptime);
+    $("statCPU").textContent = stats.cpu.toFixed(1) + "%";
+    $("statRAM").textContent = stats.ramMB.toFixed(1) + " MB";
+    $("statPlatform").textContent = stats.platform;
+    $("statStatus").textContent = "Online";
+    $("statStatus").style.color = "#75dc85";
+
+  } catch {
+    $("statStatus").textContent = "Offline";
+    $("statStatus").style.color = "#ff6666";
+  } finally {
+    statsLoading = false;
+  }
+}
+
+function showStats(show) {
+  $("statsPanel").hidden = !show;
+
+  clearInterval(statsTimer);
+  statsTimer = null;
+
+  if (show) {
+    updateStats();
+    statsTimer = setInterval(updateStats, 3000);
+  }
+}
+
+$("statsToggle").onclick = () => {
+  showStats($("statsPanel").hidden);
+};
+
+$("statsClose").onclick = () => showStats(false);
 
 // ==================== START ====================
 
