@@ -65,7 +65,7 @@ function getServerStats() {
       (process.memoryUsage().rss / 1048576).toFixed(1)
     ),
     platform: os.platform(),
-    status: stopping ? "Offline" : "Online"
+    status: stopping ? "Offline" : (state.connected ? "Online" : "Radio offline")
   };
 }
 
@@ -570,71 +570,261 @@ function packet(type, data) {
   ]);
 }
 
-// ==================== CLIENT CONNECTIONS ====================
+// ==================== SHARED RECEIVER ====================
+
+const crypto = require("crypto");
+const banned = new Set();
+
+const ADMIN_PASSWORD = process.env.BDP_ADMIN_PASSWORD || "";
+const OWNER_PASSWORD = process.env.BDP_OWNER_PASSWORD || "";
+
+const state = {
+  frequency: 99.7,
+  sampleRate: 1024000,
+  connected: false,
+  agc: true,
+  gain: 20,
+  gains: 29,
+  locked: false,
+  chatEnabled: true,
+  maintenance: false
+};
+
+let radio = null, dsp = null, rds = null, retry = null;
+let pending = Buffer.alloc(0), greeted = false;
+let chatHistory = [];
+
+function matches(value, secret) {
+  if (!secret || typeof value !== "string" || value.length > 256) return false;
+  const hash = s => crypto.createHash("sha256").update(s).digest();
+  return crypto.timingSafeEqual(hash(value), hash(secret));
+}
+
+function send(ws, data) {
+  if (ws.readyState === 1 && ws.bufferedAmount < 512000)
+    ws.send(Buffer.isBuffer(data) ? data : JSON.stringify(data));
+}
+
+function broadcast(data) {
+  for (const ws of clients.keys()) send(ws, data);
+}
+
+function snapshot() {
+  return { ...state, listeners: clients.size };
+}
+
+function publish() {
+  broadcast(snapshot());
+}
+
+function roster() {
+  const list = [...clients.values()].map(c => ({
+    id: c.id,
+    name: c.name,
+    owner: c.owner
+  }));
+
+  for (const [ws, c] of clients) {
+    send(ws, { listeners: list });
+
+    if (c.admin) send(ws, {
+      adminUsers: list,
+      bannedTokens: [...banned]
+    });
+  }
+}
+
+function command(code, value) {
+  if (!radio || !greeted || radio.destroyed) return;
+
+  const b = Buffer.alloc(5);
+  b[0] = code;
+  b.writeUInt32BE(value, 1);
+  radio.write(b);
+}
+
+function applyGain() {
+  command(0x08, state.agc ? 1 : 0);
+  command(0x03, state.agc ? 0 : 1);
+
+  if (!state.agc) command(0x0d, state.gain);
+}
+
+function restartRadio() {
+  clearTimeout(retry);
+
+  if (radio) {
+    const old = radio;
+    radio = null;
+    old.destroy();
+  }
+
+  state.connected = false;
+  greeted = false;
+  pending = Buffer.alloc(0);
+  dsp = null;
+  rds = null;
+  publish();
+
+  if (!stopping) connectRadio();
+}
+
+function connectRadio() {
+  if (stopping || radio) return;
+
+  pending = Buffer.alloc(0);
+  greeted = false;
+
+  const sock = net.connect(RTL_PORT, RTL_HOST);
+  radio = sock;
+
+  sock.setNoDelay(true);
+  sock.setTimeout(10000, () => {
+    if (!greeted) sock.destroy();
+  });
+
+  sock.on("error", e => console.log("RTL-TCP:", e.message));
+
+  sock.on("data", chunk => {
+    if (radio !== sock || stopping) return;
+
+    pending = Buffer.concat([pending, chunk]);
+
+    if (!greeted) {
+      if (pending.length < 12) return;
+
+      if (pending.toString("latin1", 0, 4) !== "RTL0") {
+        sock.destroy();
+        return;
+      }
+
+      greeted = true;
+      sock.setTimeout(0);
+
+      state.gains = pending.readUInt32BE(8) || 29;
+      state.gain = Math.min(state.gain, state.gains - 1);
+
+      pending = pending.subarray(12);
+      dsp = new FM(state.sampleRate);
+      rds = null;
+
+      command(0x02, state.sampleRate);
+      command(0x01, Math.round(state.frequency * 1e6));
+
+      applyGain();
+      state.connected = true;
+      publish();
+    }
+
+    while (dsp && pending.length >= dsp.block * 2) {
+      const size = dsp.block * 2;
+      const raw = pending.subarray(0, size);
+      pending = pending.subarray(size);
+
+      const i = new Float32Array(dsp.block);
+      const q = new Float32Array(dsp.block);
+
+      for (let n = 0; n < dsp.block; n++) {
+        i[n] = (raw[n * 2] - 127.5) / 127.5;
+        q[n] = (raw[n * 2 + 1] - 127.5) / 127.5;
+      }
+
+      const audio = packet(1, dsp.process(i, q));
+      const waterfall = packet(2, spectrum(i, q));
+
+      let mpx = null;
+
+      if ([...clients.values()].some(c => c.mpx)) {
+        mpx = packet(3, mpxSpectrum(dsp.mpx, dsp.ifRate));
+      }
+
+      for (const [ws, c] of clients) {
+        if (!c.active || c.blocked || state.maintenance) continue;
+
+        send(ws, audio);
+        send(ws, waterfall);
+
+        if (mpx && c.mpx) send(ws, mpx);
+      }
+
+      rds ??= new RDS(
+        state.sampleRate /
+        Math.max(1, Math.round(state.sampleRate / 240000))
+      );
+
+      rds.process(dsp.mpx);
+
+      if (rds.changed) {
+        rds.changed = false;
+        broadcast({ rds: rds.data });
+      }
+    }
+  });
+
+  sock.on("close", () => {
+    if (radio !== sock) return;
+
+    radio = null;
+    state.connected = false;
+    greeted = false;
+    dsp = null;
+    rds = null;
+
+    publish();
+
+    if (!stopping) retry = setTimeout(connectRadio, 5000);
+  });
+}
+
+function changeTuning(req) {
+  const f = Number(req.frequency ?? state.frequency);
+  const rate = Number(req.sampleRate ?? state.sampleRate);
+
+  if (!Number.isFinite(f) || f < 24 || f > 1700 || !RATES.includes(rate)) return;
+
+  const changed = f !== state.frequency || rate !== state.sampleRate;
+  if (!changed) return;
+
+  state.frequency = f;
+  state.sampleRate = rate;
+
+  if (greeted) {
+    // Drop old IQ and reset all demodulators together.
+    pending = Buffer.alloc(0);
+    dsp = new FM(rate);
+    rds = null;
+
+    command(0x02, rate);
+    command(0x01, Math.round(f * 1e6));
+  }
+
+  broadcast({ rds: { ps: "", pi: "", rt: "" } });
+  publish();
+}
+
+// ==================== WEBSOCKET CLIENTS ====================
 
 server.on("connection", ws => {
   const id = nextId++;
-  let name = "Listener " + id;
 
-  clients.set(ws, name);
-
-  const state = {
-    frequency: 99.7,
-    sampleRate: 1024000,
-    connected: false,
-    agc: true,
-    gain: 20,
-    gains: 29
+  const c = {
+    id,
+    name: "Listener " + id,
+    admin: false,
+    owner: false,
+    active: false,
+    mpx: false,
+    blocked: false,
+    attempts: 0,
+    lastAttempt: 0,
+    lastChat: 0,
+    token: ""
   };
 
-  let radio = null;
-  let dsp = null;
-  let rds = null;
-  let retry = null;
-  let closed = false;
+  clients.set(ws, c);
 
-  function send(data) {
-    if (ws.readyState === 1 && ws.bufferedAmount < 1000000) {
-      ws.send(data);
-    }
-  }
-
-  function command(code, value) {
-    if (!radio || radio.connecting || radio.destroyed) return;
-
-    const b = Buffer.alloc(5);
-    b.writeUInt8(code);
-    b.writeUInt32BE(value, 1);
-    radio.write(b);
-  }
-
-  function applyGain() {
-    command(0x08, state.agc ? 1 : 0);
-    command(0x03, state.agc ? 0 : 1);
-
-    if (!state.agc) command(0x0d, state.gain);
-  }
-
-  function registerName(value) {
-    if (typeof value !== "string") return;
-
-    const newName = value
-      .replace(/[\x00-\x1F\x7F]/g, "")
-      .trim()
-      .slice(0, 24);
-
-    if (!newName || newName === name) return;
-
-    name = newName;
-    clients.set(ws, name);
-
-    console.log("Listener registered:", name);
-
-    send(JSON.stringify({ chatName: name }));
-  }
-
-  send(JSON.stringify(state));
-  send(JSON.stringify({ chatName: name }));
+  send(ws, snapshot());
+  send(ws, { chatName: c.name });
 
   ws.on("error", () => {});
 
@@ -647,189 +837,198 @@ server.on("connection", ws => {
       return;
     }
 
-    if (!req || typeof req !== "object") return;
+    if (!req || typeof req !== "object" || c.blocked) return;
 
-    if (typeof req.listenerName === "string") {
-      registerName(req.listenerName);
+    if (
+      typeof req.clientToken === "string" &&
+      /^[a-f0-9]{32}$/.test(req.clientToken)
+    ) {
+      if (banned.has(req.clientToken)) {
+        send(ws, { removed: true });
+        ws.close(1008, "Banned");
+        return;
+      }
+
+      c.token = req.clientToken;
     }
 
-    if (typeof req.chat === "string") {
-      const msg = req.chat.trim().slice(0, 300);
+    if (typeof req.listenerName === "string") {
+      const name = req.listenerName
+        .replace(/[\x00-\x1f\x7f]/g, "")
+        .trim()
+        .slice(0, 24);
+
+      if (name) {
+        c.name = name;
+        c.active = true;
+        send(ws, { chatName: name });
+        roster();
+      }
+    }
+
+    if (typeof req.mpx === "boolean") c.mpx = req.mpx;
+
+    // ==================== ADMIN / OWNER LOGIN ====================
+
+    if (req.adminLogin !== undefined || req.ownerLogin !== undefined) {
       const now = Date.now();
 
-      if (msg && (!ws.lastChat || now - ws.lastChat >= 1000)) {
-        ws.lastChat = now;
+      if (now - c.lastAttempt > 60000) {
+        c.attempts = 0;
+        c.lastAttempt = now;
+      }
 
-        chatBroadcast({
-          chat: {
-            name,
-            text: msg
-          }
+      if (++c.attempts > 5) {
+        send(ws, {
+          adminResult: "Too many attempts. Wait one minute."
         });
+        return;
+      }
+
+      if (req.adminLogin !== undefined) {
+        c.admin = matches(req.adminLogin, ADMIN_PASSWORD);
+
+        if (!c.admin) c.owner = false;
+
+        send(ws, {
+          adminResult: c.admin
+            ? "Authenticated"
+            : "Invalid admin password",
+          admin: c.admin
+        });
+
+        if (c.admin) roster();
+      } else if (c.admin) {
+        if (matches(req.ownerLogin, OWNER_PASSWORD)) {
+          c.owner = true;
+
+          send(ws, {
+            owner: true,
+            adminResult: "Owner tag enabled"
+          });
+        } else {
+          send(ws, {
+            adminResult: "Invalid owner password"
+          });
+        }
+
+        roster();
       }
 
       return;
     }
 
+    // ==================== ADMIN ACTIONS ====================
+
+    if (req.adminAction && c.admin) {
+      const a = req.adminAction;
+
+      if (a === "logout") {
+        c.admin = false;
+        c.owner = false;
+        send(ws, { admin: false, owner: false });
+      }
+
+      if (a === "ownerOff") {
+        c.owner = false;
+        send(ws, { owner: false });
+      }
+
+      if (a === "lock") state.locked = !state.locked;
+      if (a === "chat") state.chatEnabled = !state.chatEnabled;
+      if (a === "maintenance") state.maintenance = !state.maintenance;
+      if (a === "restart") restartRadio();
+
+      if (a === "clear") {
+        chatHistory = [];
+        broadcast({ clearChat: true });
+      }
+
+      if (a === "kick" || a === "ban") {
+        for (const [other, u] of clients) {
+          if (u.id === Number(req.target) && other !== ws) {
+            // Ban applies to the browser token until the bridge restarts.
+            if (a === "ban" && u.token) banned.add(u.token);
+
+            send(other, { removed: true });
+            other.close(1008, "Removed by admin");
+          }
+        }
+      }
+
+      if (a === "unban") banned.delete(String(req.target));
+
+      publish();
+      roster();
+    }
+
+    // ==================== CHAT MESSAGES ====================
+
     if (
-      typeof req.listenerName === "string" &&
-      req.frequency === undefined &&
-      req.sampleRate === undefined &&
-      req.agc === undefined &&
-      req.gain === undefined
-    ) return;
+      req.chat !== undefined &&
+      typeof req.chat === "string" &&
+      c.active &&
+      state.chatEnabled &&
+      !state.maintenance
+    ) {
+      const text = req.chat.trim().slice(0, 300);
+      const now = Date.now();
 
-    const frequency = Number(req.frequency ?? state.frequency);
-    const sampleRate = Number(req.sampleRate ?? state.sampleRate);
-    const agc = Boolean(req.agc ?? state.agc);
-    const gain = Number(req.gain ?? state.gain);
+      if (text && now - c.lastChat >= 1000) {
+        c.lastChat = now;
+
+        const msg = {
+          chat: {
+            name: c.name,
+            text,
+            owner: c.owner
+          }
+        };
+
+        chatHistory.push(msg);
+
+        if (chatHistory.length > 100) chatHistory.shift();
+
+        broadcast(msg);
+      }
+    }
+
+    // ==================== SHARED TUNING ====================
 
     if (
-      !Number.isInteger(gain) ||
-      gain < 0 ||
-      gain >= state.gains ||
-      !(frequency >= 24 && frequency <= 1700) ||
-      !RATES.includes(sampleRate)
-    ) return;
-
-    const rateChanged = sampleRate !== state.sampleRate;
-    const freqChanged = frequency !== state.frequency;
-    const gainChanged = agc !== state.agc || gain !== state.gain;
-
-    if (rateChanged) {
-      command(0x02, sampleRate);
-      dsp = new FM(sampleRate);
+      (c.admin || (!state.locked && !state.maintenance)) &&
+      (req.frequency !== undefined || req.sampleRate !== undefined)
+    ) {
+      changeTuning(req);
     }
 
-    if (rateChanged || freqChanged) {
-      rds = null;
-      send(JSON.stringify({ rds: { pi: "", ps: "", rt: "" } }));
+    // Gain is shared too; only administrators may change it.
+    if (c.admin && (req.agc !== undefined || req.gain !== undefined)) {
+      if (typeof req.agc === "boolean") state.agc = req.agc;
+
+      if (
+        Number.isInteger(req.gain) &&
+        req.gain >= 0 &&
+        req.gain < state.gains
+      ) {
+        state.gain = req.gain;
+      }
+
+      applyGain();
+      publish();
     }
-
-    Object.assign(state, { frequency, sampleRate, agc, gain });
-
-    if (gainChanged) applyGain();
-
-    if (freqChanged) {
-      command(0x01, Math.round(frequency * 1e6));
-    }
-
-    send(JSON.stringify(state));
   });
-
-  // ==================== RTL-TCP CONNECTION ====================
-
-  function connectRadio() {
-    if (closed || stopping) return;
-
-    let pending = Buffer.alloc(0);
-    let greeted = false;
-
-    const sock = net.connect(RTL_PORT, RTL_HOST);
-    radio = sock;
-
-    sock.setNoDelay(true);
-
-    sock.setTimeout(10000, () => {
-      if (!greeted) {
-        sock.destroy(new Error("RTL-TCP handshake timed out"));
-      }
-    });
-
-    sock.on("error", error => {
-      console.log(name, "radio:", error.message);
-    });
-
-    sock.on("data", chunk => {
-      if (closed || stopping || radio !== sock) return;
-
-      pending = Buffer.concat([pending, chunk]);
-
-      if (!greeted) {
-        if (pending.length < 12) return;
-
-        if (pending.toString("latin1", 0, 4) !== "RTL0") {
-          sock.destroy(new Error("Server is not RTL-TCP"));
-          return;
-        }
-
-        greeted = true;
-        sock.setTimeout(0);
-
-        const gainCount = pending.readUInt32BE(8);
-        state.gains = gainCount || 29;
-        state.gain = Math.max(
-          0,
-          Math.min(state.gain, state.gains - 1)
-        );
-
-        pending = pending.subarray(12);
-
-        dsp = new FM(state.sampleRate);
-        rds = null;
-
-        command(0x02, state.sampleRate);
-        command(0x01, Math.round(state.frequency * 1e6));
-        applyGain();
-
-        state.connected = true;
-        send(JSON.stringify(state));
-
-        console.log(name, "radio connected");
-      }
-
-      while (pending.length >= dsp.block * 2) {
-        const size = dsp.block * 2;
-        const raw = pending.subarray(0, size);
-        pending = pending.subarray(size);
-
-        const i = new Float32Array(dsp.block);
-        const q = new Float32Array(dsp.block);
-
-        for (let n = 0; n < dsp.block; n++) {
-          i[n] = (raw[n * 2] - 127.5) / 127.5;
-          q[n] = (raw[n * 2 + 1] - 127.5) / 127.5;
-        }
-
-        send(packet(1, dsp.process(i, q)));
-        send(packet(2, spectrum(i, q)));
-        send(packet(3, mpxSpectrum(dsp.mpx, dsp.ifRate)));
-
-        rds ??= new RDS(dsp.ifRate);
-        rds.process(dsp.mpx);
-
-        if (rds.changed) {
-          rds.changed = false;
-          send(JSON.stringify({ rds: rds.data }));
-        }
-      }
-    });
-
-    sock.on("close", () => {
-      if (radio !== sock) return;
-
-      radio = null;
-      state.connected = false;
-      send(JSON.stringify(state));
-
-      if (!closed && !stopping) {
-        console.log(name, "reconnecting in 5 seconds");
-        clearTimeout(retry);
-        retry = setTimeout(connectRadio, 5000);
-      }
-    });
-  }
 
   ws.on("close", () => {
-    closed = true;
-    clearTimeout(retry);
-
-    if (radio) radio.destroy();
-
     clients.delete(ws);
+    roster();
   });
 
-  connectRadio();
+  c.ip = ws._socket.remoteAddress;
+
+  for (const msg of chatHistory) send(ws, msg);
+
+  roster();
 });
 
 // ==================== CLOUDFLARE TUNNEL ====================
@@ -966,5 +1165,6 @@ web.listen(PORT, "0.0.0.0", () => {
   console.log("========================================");
 
   writeConfig("");
+  connectRadio();
   startTunnel();
 });
