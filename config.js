@@ -1,2 +1,2 @@
 // Automatically updated by bridge.js
-window.BRIDGE_URL = "wss://investigators-reg-bolt-lawyers.trycloudflare.com";
+window.BRIDGE_URL = "wss://tonight-cookies-violations-farmers.trycloudflare.com";
