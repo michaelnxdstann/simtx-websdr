@@ -89,6 +89,21 @@ button {
   color: white;
 }
 
+.slotPicker {
+  width: 128px;
+  flex: none;
+  margin-right: 8px;
+  font-family: "Chivo Mono", monospace;
+}
+
+#slotStatus {
+  display: block;
+  color: #a9d7ad;
+  font: 10px "Chivo Mono", monospace;
+  text-align: center;
+  margin-top: 3px;
+}
+
 .readouts {
   width: 146px;
   flex: none;
@@ -331,6 +346,11 @@ input, select {
     width: 120px;
   }
 
+  .slotPicker {
+    width: 120px;
+    margin-right: 0;
+  }
+
   #recordButton, #chatToggle, #mpxButton, #statsToggle {
     margin-right: 0;
   }
@@ -363,6 +383,21 @@ input, select {
     <button id="mpxButton">View MPX</button>
     <button id="statsToggle">Server Stats</button>
     <button id="adminToggle">Admin</button>
+
+    <div class="slotPicker">
+      <label for="slotSelect">Receiver Slot</label>
+      <select id="slotSelect">
+        <option value="1">Slot #1 — LIVE</option>
+        <option value="2">Slot #2 — SIM</option>
+        <option value="3">Slot #3 — SIM</option>
+        <option value="4">Slot #4 — SIM</option>
+        <option value="5">Slot #5 — SIM</option>
+        <option value="6">Slot #6 — SIM</option>
+        <option value="7">Slot #7 — SIM</option>
+        <option value="8">Slot #8 — SIM</option>
+      </select>
+      <small id="slotStatus">Select a receiver slot</small>
+    </div>
 
     <div class="readouts">
       <label for="rate">Sample Rate</label>
@@ -456,6 +491,7 @@ input, select {
 const $ = id => document.getElementById(id);
 const rate = $("rate");
 const freq = $("freq");
+const slotSelect = $("slotSelect");
 const recordButton = $("recordButton");
 const chatPanel = $("chatPanel");
 const chatLog = $("chatLog");
@@ -465,6 +501,9 @@ let ws = null;
 let reconnectTimer = null;
 let listening = false;
 let listenerName = "";
+let selectedSlot = 1;
+try { selectedSlot = Math.max(1, Math.min(8, Number(localStorage.getItem("BDP_Slot") || 1))); } catch {}
+slotSelect.value = String(selectedSlot);
 let admin = false, owner = false, removed = false;
 let clientToken = "";
 try {
@@ -522,7 +561,7 @@ $("listenForm").onsubmit = async event => {
   $("listenOverlay").hidden = true;
   $("chatName").textContent = "Chat — " + listenerName;
 
-  send({ clientToken, listenerName });
+  send({ clientToken, listenerName, slotId: selectedSlot });
   connect();
 };
 
@@ -601,7 +640,7 @@ function connect() {
     $("connectionStatus").textContent = "Bridge connected";
 
     if (listening && listenerName) {
-      send({ clientToken, listenerName });
+      send({ clientToken, listenerName, slotId: selectedSlot });
       send({mpx: !$("mpxWindow").hidden});
     }
 
@@ -669,6 +708,26 @@ function connect() {
       return;
     }
 
+    if (Array.isArray(state.slots)) {
+      for (const slot of state.slots) {
+        const option = slotSelect.querySelector(`option[value="${slot.id}"]`);
+        if (option) option.textContent = `Slot #${slot.id} — ${slot.status} (${slot.listeners})`;
+      }
+    }
+
+    if (listening && Number.isInteger(state.slotId)) {
+      selectedSlot = state.slotId;
+      slotSelect.value = String(selectedSlot);
+    }
+
+    if (state.simulated) {
+      $("slotStatus").textContent = "SIMULATED TEST SIGNAL — NOT LIVE RF";
+      $("slotStatus").style.color = "#e3c477";
+    } else {
+      $("slotStatus").textContent = state.connected ? "LIVE RTL-SDR CONNECTED" : "LIVE RTL-SDR OFFLINE";
+      $("slotStatus").style.color = state.connected ? "#8edb9b" : "#e58a8a";
+    }
+
     if (state.sampleRate) {
       rate.value = state.sampleRate;
     }
@@ -680,11 +739,12 @@ function connect() {
       freq.value = state.frequency;
     }
 
-    if (state.connected === false) {
-      $("connectionStatus").textContent =
-        "Bridge connected; waiting for radio";
+    if (state.simulated) {
+      $("connectionStatus").textContent = "Simulator slot connected — generated test signal";
+    } else if (state.connected === false) {
+      $("connectionStatus").textContent = "Bridge connected; waiting for radio";
     } else if (state.connected === true) {
-      $("connectionStatus").textContent = "Radio connected";
+      $("connectionStatus").textContent = "Live RTL-SDR connected";
     }
   };
 
@@ -738,6 +798,15 @@ function addChat(name, text, owner = false) {
 
   chatLog.scrollTop = chatLog.scrollHeight;
 }
+
+// ==================== RECEIVER SLOT ====================
+
+slotSelect.onchange = () => {
+  selectedSlot = Math.max(1, Math.min(8, Number(slotSelect.value) || 1));
+  try { localStorage.setItem("BDP_Slot", String(selectedSlot)); } catch {}
+  nextTime = 0;
+  send({ slotId: selectedSlot });
+};
 
 // ==================== SAMPLE RATE ====================
 
@@ -1250,7 +1319,7 @@ function renderAdminUsers(users) {
   const box=$("adminUsers"); box.replaceChildren();
   for(const u of users) {
     const row=document.createElement("div");
-    row.textContent=(u.owner?"[Receiver Owner] ":"")+u.name+" ";
+    row.textContent=(u.owner?"[Receiver Owner] ":"")+u.name+" — Slot #"+(u.slotId||1)+" ";
     for(const action of ["kick","ban"]){
       const btn=document.createElement("button"); btn.textContent=action;
       btn.onclick=()=>{if(confirm(action+" "+u.name+"?"))send({adminAction:action,target:u.id});};
