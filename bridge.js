@@ -582,9 +582,9 @@ const state = {
   frequency: 99.7,
   sampleRate: 1024000,
   connected: false,
-  agc: true,
-  gain: 20,
-  gains: 29,
+  agc: false,
+  gain: 0,
+  gains: 0,
   locked: false,
   chatEnabled: true,
   maintenance: false
