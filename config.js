@@ -1,2 +1,2 @@
 // Automatically updated by bridge.js
-window.BRIDGE_URL = "wss://mouth-introduction-creatures-tenant.trycloudflare.com";
+window.BRIDGE_URL = "wss://active-peer-pairs-separately.trycloudflare.com";
