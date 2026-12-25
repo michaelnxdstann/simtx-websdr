@@ -145,7 +145,7 @@ input, select {
 #chatPanel[hidden],
 #mpxWindow[hidden],
 #statsPanel[hidden],
-#statError[hidden] {
+#statError[hidden], #adminPanel[hidden], #adminLoginBox[hidden], #adminControls[hidden], #ownerPass[hidden] {
   display: none;
 }
 
@@ -362,6 +362,7 @@ input, select {
     <button id="chatToggle">Chat</button>
     <button id="mpxButton">View MPX</button>
     <button id="statsToggle">Server Stats</button>
+    <button id="adminToggle">Admin</button>
 
     <div class="readouts">
       <label for="rate">Sample Rate</label>
@@ -418,6 +419,21 @@ input, select {
       <p id="statError" role="status" hidden></p>
     </div>
   </div>
+<div id="adminPanel" hidden style="position:fixed;z-index:100;top:110px;left:12px;width:min(360px,95vw);max-height:75vh;overflow:auto;background:#222;border:1px solid #777;padding:12px">
+<div style="display:flex;justify-content:space-between;align-items:center"><b>Receiver Admin</b><button id="adminClose">✕</button></div>
+<div id="adminLoginBox"><input id="adminPass" type="password" placeholder="Admin password" autocomplete="current-password"><button id="adminLogin">Login</button></div>
+<div id="adminControls" hidden>
+<p>Receiver Owner</p><input id="ownerPass" type="password" placeholder="Owner password" autocomplete="off"><label style="font-size:14px"><input id="ownerCheck" type="checkbox" style="display:inline;width:auto;height:auto"> Receiver Owner tag</label><button id="ownerToggle">Apply</button>
+<hr><p>Receiver controls</p>
+<button data-admin="lock" id="lockBtn">Lock tuning</button>
+<button data-admin="chat" id="chatBtn">Disable chat</button>
+<button data-admin="maintenance" id="maintBtn">Maintenance</button>
+<button data-admin="restart">Restart radio</button>
+<button data-admin="clear">Clear chat</button>
+<hr><p>Listeners</p><div id="adminUsers"></div>
+<div id="banList"></div><input id="unbanToken" placeholder="Ban token"><button id="unbanBtn">Unban</button>
+<button data-admin="logout">Logout</button>
+</div><p id="adminStatus" role="status"></p></div>
 </main>
 
 <div id="listenOverlay">
@@ -449,6 +465,15 @@ let ws = null;
 let reconnectTimer = null;
 let listening = false;
 let listenerName = "";
+let admin = false, owner = false, removed = false;
+let clientToken = "";
+try {
+  clientToken = localStorage.getItem("BDP_ClientToken") || "";
+  if (!clientToken) {
+    clientToken = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,"0")).join("");
+    localStorage.setItem("BDP_ClientToken", clientToken);
+  }
+} catch {}
 
 try {
   listenerName = localStorage.getItem("BDP_ListenerName") || "";
@@ -497,7 +522,7 @@ $("listenForm").onsubmit = async event => {
   $("listenOverlay").hidden = true;
   $("chatName").textContent = "Chat — " + listenerName;
 
-  send({ listenerName });
+  send({ clientToken, listenerName });
   connect();
 };
 
@@ -536,6 +561,7 @@ function getStatsUrl() {
 }
 
 function reconnect() {
+  if (removed) return;
   clearTimeout(reconnectTimer);
   reconnectTimer = setTimeout(connect, 3000);
 }
@@ -575,10 +601,11 @@ function connect() {
     $("connectionStatus").textContent = "Bridge connected";
 
     if (listening && listenerName) {
-      send({ listenerName });
+      send({ clientToken, listenerName });
+      send({mpx: !$("mpxWindow").hidden});
     }
 
-    send({ agc: false, gain: 0 });
+  
   };
 
   ws.onmessage = event => {
@@ -608,8 +635,30 @@ function connect() {
       return;
     }
 
+    if (state.removed) { removed = true; alert("Removed or banned by admin."); return; }
+    if (state.admin !== undefined) { admin = state.admin; if (!admin) owner = false; refreshAdmin(); }
+    if (state.owner !== undefined) { owner = state.owner; refreshAdmin(); }
+    if (state.adminResult) $("adminStatus").textContent = state.adminResult;
+    if (state.adminUsers) renderAdminUsers(state.adminUsers);
+    if (state.bannedTokens) {
+      const list=$("banList"); list.replaceChildren();
+      for(const token of state.bannedTokens){
+        const btn=document.createElement("button"); btn.textContent="Unban "+token.slice(0,8);
+        btn.onclick=()=>send({adminAction:"unban",target:token}); list.append(btn);
+      }
+    }
+    if (state.listeners) { /* numeric count is supplied in receiver state */ }
+    if (Array.isArray(state.listeners)) renderListeners(state.listeners);
+    if (state.clearChat) chatLog.replaceChildren();
+    if (state.locked !== undefined) {
+      $("lockBtn").textContent = state.locked ? "Unlock tuning" : "Lock tuning";
+      $("chatBtn").textContent = state.chatEnabled ? "Disable chat" : "Enable chat";
+      $("maintBtn").textContent = state.maintenance ? "End maintenance" : "Maintenance";
+      rate.disabled = state.locked && !admin;
+      freq.disabled = state.locked && !admin;
+    }
     if (state.chat) {
-      addChat(state.chat.name, state.chat.text);
+      addChat(state.chat.name, state.chat.text, state.chat.owner);
       return;
     }
 
@@ -645,6 +694,7 @@ function connect() {
   };
 
   ws.onclose = () => {
+    admin = false; owner = false; refreshAdmin();
     console.log("Bridge disconnected");
     $("connectionStatus").textContent = "Disconnected; retrying...";
     ws = null;
@@ -674,11 +724,11 @@ $("chatForm").onsubmit = event => {
   chatInput.value = "";
 };
 
-function addChat(name, text) {
+function addChat(name, text, owner = false) {
   const p = document.createElement("p");
   const b = document.createElement("b");
 
-  b.textContent = (name || "Listener") + ": ";
+  b.textContent = (owner ? "[Receiver Owner] " : "") + (name || "Listener") + ": ";
   p.append(b, document.createTextNode(text || ""));
   chatLog.append(p);
 
@@ -713,7 +763,7 @@ let wheelTime = 0;
 
 document.addEventListener("wheel", event => {
   if (
-    !listening ||
+    !listening || freq.disabled ||
     event.target.closest(
       "input, select, button, #chatPanel, #mpxWindow, #statsPanel"
     ) ||
@@ -901,6 +951,7 @@ const mpxBar = $("mpxBar");
 const mpxButton = $("mpxButton");
 
 function showMpx(show) {
+  send({ mpx: show });
   mpxWindow.hidden = !show;
   mpxButton.textContent = show ? "Hide MPX" : "View MPX";
 }
@@ -1038,7 +1089,7 @@ function drawScale() {
 }
 
 function tune(event) {
-  if (!listening) return;
+  if (!listening || freq.disabled) return;
 
   const rect = event.currentTarget.getBoundingClientRect();
   const position = (event.clientX - rect.left) / rect.width;
@@ -1173,6 +1224,45 @@ $("statsToggle").onclick = () => {
 };
 
 $("statsClose").onclick = () => showStats(false);
+
+
+// ==================== ADMIN ====================
+function refreshAdmin() {
+  $("adminLoginBox").hidden = admin;
+  $("adminControls").hidden = !admin;
+  $("ownerCheck").checked = owner;
+  $("ownerPass").hidden = owner;
+}
+$("adminToggle").onclick = () => { $("adminPanel").hidden = !$("adminPanel").hidden; };
+$("adminClose").onclick = () => { $("adminPanel").hidden = true; };
+$("adminLogin").onclick = () => {
+  send({adminLogin:$("adminPass").value}); $("adminPass").value="";
+};
+$("ownerToggle").onclick = () => {
+  if(!$("ownerCheck").checked) send({adminAction:"ownerOff"});
+  else { send({ownerLogin:$("ownerPass").value}); $("ownerPass").value=""; }
+};
+document.querySelectorAll("[data-admin]").forEach(btn=>{
+  btn.onclick=()=>send({adminAction:btn.dataset.admin});
+});
+$("unbanBtn").onclick=()=>{send({adminAction:"unban",target:$("unbanToken").value.trim()});};
+function renderAdminUsers(users) {
+  const box=$("adminUsers"); box.replaceChildren();
+  for(const u of users) {
+    const row=document.createElement("div");
+    row.textContent=(u.owner?"[Receiver Owner] ":"")+u.name+" ";
+    for(const action of ["kick","ban"]){
+      const btn=document.createElement("button"); btn.textContent=action;
+      btn.onclick=()=>{if(confirm(action+" "+u.name+"?"))send({adminAction:action,target:u.id});};
+      row.append(btn);
+    }
+    box.append(row);
+  }
+}
+function renderListeners(users) {
+  $("chatName").textContent="Chat — "+listenerName+" ("+users.length+" listeners)";
+}
+refreshAdmin();
 
 // ==================== START ====================
 
