@@ -65,7 +65,7 @@ function getServerStats() {
       (process.memoryUsage().rss / 1048576).toFixed(1)
     ),
     platform: os.platform(),
-    status: stopping ? "Offline" : (state.connected ? "Online" : "Radio offline")
+    status: stopping ? "Offline" : (slots[0].connected ? "Online" : "Radio offline")
   };
 }
 
@@ -570,28 +570,41 @@ function packet(type, data) {
   ]);
 }
 
-// ==================== SHARED RECEIVER ====================
+// ==================== EIGHT VIRTUAL RECEIVER SLOTS ====================
 
 const crypto = require("crypto");
 const banned = new Set();
-
 const ADMIN_PASSWORD = process.env.BDP_ADMIN_PASSWORD || "";
 const OWNER_PASSWORD = process.env.BDP_OWNER_PASSWORD || "";
 
+// Slot #1 is the only slot connected to the real RTL-TCP receiver.
+// Slots #2-#8 are independent simulator receivers with generated test signals.
 const state = {
-  frequency: 99.7,
-  sampleRate: 1024000,
-  connected: false,
-  agc: false,
-  gain: 0,
-  gains: 0,
   locked: false,
   chatEnabled: true,
   maintenance: false
 };
 
-let radio = null, dsp = null, rds = null, retry = null;
-let pending = Buffer.alloc(0), greeted = false;
+const slots = Array.from({ length: 8 }, (_, index) => {
+  const id = index + 1;
+  return {
+    id,
+    frequency: Number((99.7 + index * 0.1).toFixed(2)),
+    sampleRate: 1024000,
+    connected: id !== 1,
+    simulated: id !== 1,
+    agc: false,
+    gain: id === 1 ? 0 : 20,
+    gains: 29
+  };
+});
+
+let radio = null;
+let dsp = null;
+let rds = null;
+let retry = null;
+let pending = Buffer.alloc(0);
+let greeted = false;
 let chatHistory = [];
 
 function matches(value, secret) {
@@ -600,127 +613,172 @@ function matches(value, secret) {
   return crypto.timingSafeEqual(hash(value), hash(secret));
 }
 
+function getSlot(id) {
+  const n = Number(id);
+  return Number.isInteger(n) && n >= 1 && n <= 8 ? slots[n - 1] : slots[0];
+}
+
+function slotListenerCount(id) {
+  let count = 0;
+  for (const c of clients.values()) if (c.active && c.slotId === id) count++;
+  return count;
+}
+
+function slotSummaries() {
+  return slots.map(slot => ({
+    id: slot.id,
+    frequency: slot.frequency,
+    simulated: slot.simulated,
+    connected: slot.connected,
+    listeners: slotListenerCount(slot.id),
+    status: slot.id === 1
+      ? (slot.connected ? "LIVE" : "OFFLINE")
+      : "SIMULATED"
+  }));
+}
+
 function send(ws, data) {
-  if (ws.readyState === 1 && ws.bufferedAmount < 512000)
+  if (ws.readyState === 1 && ws.bufferedAmount < 512000) {
     ws.send(Buffer.isBuffer(data) ? data : JSON.stringify(data));
+  }
 }
 
 function broadcast(data) {
   for (const ws of clients.keys()) send(ws, data);
 }
 
-function snapshot() {
-  return { ...state, listeners: clients.size };
+function snapshotFor(c) {
+  const slot = getSlot(c.slotId);
+  return {
+    ...slot,
+    ...state,
+    slotId: slot.id,
+    simulated: slot.simulated,
+    listeners: slotListenerCount(slot.id),
+    slots: slotSummaries()
+  };
 }
 
 function publish() {
-  broadcast(snapshot());
+  for (const [ws, c] of clients) send(ws, snapshotFor(c));
 }
 
 function roster() {
   const list = [...clients.values()].map(c => ({
     id: c.id,
     name: c.name,
-    owner: c.owner
+    owner: c.owner,
+    slotId: c.slotId
   }));
 
   for (const [ws, c] of clients) {
     send(ws, { listeners: list });
+    if (c.admin) send(ws, { adminUsers: list, bannedTokens: [...banned] });
+  }
+}
 
-    if (c.admin) send(ws, {
-      adminUsers: list,
-      bannedTokens: [...banned]
+function sendSlot(ws, c) {
+  const slot = getSlot(c.slotId);
+  send(ws, snapshotFor(c));
+  if (slot.id === 1) {
+    send(ws, { rds: rds ? rds.data : { pi: "", ps: "", rt: "" } });
+  } else {
+    send(ws, {
+      rds: {
+        pi: "S" + String(slot.id).padStart(3, "0"),
+        ps: "SIM SLOT " + String(slot.id).padStart(2, "0"),
+        rt: "SIMULATED RECEIVER - NO LIVE RF SIGNAL"
+      }
     });
   }
 }
 
 function command(code, value) {
   if (!radio || !greeted || radio.destroyed) return;
-
   const b = Buffer.alloc(5);
   b[0] = code;
   b.writeUInt32BE(value, 1);
   radio.write(b);
 }
 
-function applyGain() {
-  command(0x08, state.agc ? 1 : 0);
-  command(0x03, state.agc ? 0 : 1);
-
-  if (!state.agc) command(0x0d, state.gain);
+function applyLiveGain() {
+  // Slot #1's TCP gain is intentionally fixed at gain index 0.
+  const live = slots[0];
+  live.agc = false;
+  live.gain = 0;
+  command(0x08, 0);
+  command(0x03, 1);
+  command(0x0d, 0);
 }
 
 function restartRadio() {
   clearTimeout(retry);
-
   if (radio) {
     const old = radio;
     radio = null;
     old.destroy();
   }
-
-  state.connected = false;
+  slots[0].connected = false;
   greeted = false;
   pending = Buffer.alloc(0);
   dsp = null;
   rds = null;
   publish();
-
   if (!stopping) connectRadio();
+}
+
+function sendToSlot(id, data) {
+  for (const [ws, c] of clients) {
+    if (c.active && !c.blocked && c.slotId === id && !state.maintenance) {
+      send(ws, data);
+    }
+  }
 }
 
 function connectRadio() {
   if (stopping || radio) return;
-
   pending = Buffer.alloc(0);
   greeted = false;
 
   const sock = net.connect(RTL_PORT, RTL_HOST);
   radio = sock;
-
   sock.setNoDelay(true);
   sock.setTimeout(10000, () => {
-    if (!greeted) sock.destroy();
+    if (!greeted) sock.destroy(new Error("RTL-TCP handshake timed out"));
   });
-
-  sock.on("error", e => console.log("RTL-TCP:", e.message));
+  sock.on("error", error => console.log("RTL-TCP:", error.message));
 
   sock.on("data", chunk => {
     if (radio !== sock || stopping) return;
-
     pending = Buffer.concat([pending, chunk]);
 
     if (!greeted) {
       if (pending.length < 12) return;
-
       if (pending.toString("latin1", 0, 4) !== "RTL0") {
-        sock.destroy();
+        sock.destroy(new Error("Server is not RTL-TCP"));
         return;
       }
 
       greeted = true;
       sock.setTimeout(0);
-
-      state.gains = pending.readUInt32BE(8) || 29;
-      state.gain = Math.min(state.gain, state.gains - 1);
-
+      const gainCount = pending.readUInt32BE(8);
+      slots[0].gains = gainCount || 29;
+      slots[0].gain = 0;
       pending = pending.subarray(12);
-      dsp = new FM(state.sampleRate);
+      dsp = new FM(slots[0].sampleRate);
       rds = null;
-
-      command(0x02, state.sampleRate);
-      command(0x01, Math.round(state.frequency * 1e6));
-
-      applyGain();
-      state.connected = true;
+      command(0x02, slots[0].sampleRate);
+      command(0x01, Math.round(slots[0].frequency * 1e6));
+      applyLiveGain();
+      slots[0].connected = true;
       publish();
+      console.log("Slot #1 connected to RTL-TCP at gain index 0");
     }
 
     while (dsp && pending.length >= dsp.block * 2) {
       const size = dsp.block * 2;
       const raw = pending.subarray(0, size);
       pending = pending.subarray(size);
-
       const i = new Float32Array(dsp.block);
       const q = new Float32Array(dsp.block);
 
@@ -729,87 +787,130 @@ function connectRadio() {
         q[n] = (raw[n * 2 + 1] - 127.5) / 127.5;
       }
 
-      const audio = packet(1, dsp.process(i, q));
-      const waterfall = packet(2, spectrum(i, q));
+      sendToSlot(1, packet(1, dsp.process(i, q)));
+      sendToSlot(1, packet(2, spectrum(i, q)));
 
-      let mpx = null;
-
-      if ([...clients.values()].some(c => c.mpx)) {
-        mpx = packet(3, mpxSpectrum(dsp.mpx, dsp.ifRate));
-      }
-
-      for (const [ws, c] of clients) {
-        if (!c.active || c.blocked || state.maintenance) continue;
-
-        send(ws, audio);
-        send(ws, waterfall);
-
-        if (mpx && c.mpx) send(ws, mpx);
+      if ([...clients.values()].some(c => c.active && c.slotId === 1 && c.mpx)) {
+        sendToSlot(1, packet(3, mpxSpectrum(dsp.mpx, dsp.ifRate)));
       }
 
       rds ??= new RDS(
-        state.sampleRate /
-        Math.max(1, Math.round(state.sampleRate / 240000))
+        slots[0].sampleRate /
+        Math.max(1, Math.round(slots[0].sampleRate / 240000))
       );
 
       rds.process(dsp.mpx);
-
       if (rds.changed) {
         rds.changed = false;
-        broadcast({ rds: rds.data });
+        for (const [ws, c] of clients) {
+          if (c.active && c.slotId === 1) send(ws, { rds: rds.data });
+        }
       }
     }
   });
 
   sock.on("close", () => {
     if (radio !== sock) return;
-
     radio = null;
-    state.connected = false;
+    slots[0].connected = false;
     greeted = false;
     dsp = null;
     rds = null;
-
     publish();
-
     if (!stopping) retry = setTimeout(connectRadio, 5000);
   });
 }
 
-function changeTuning(req) {
-  const f = Number(req.frequency ?? state.frequency);
-  const rate = Number(req.sampleRate ?? state.sampleRate);
+function changeTuning(c, req) {
+  const slot = getSlot(c.slotId);
+  const frequency = Number(req.frequency ?? slot.frequency);
+  const sampleRate = Number(req.sampleRate ?? slot.sampleRate);
+  if (!Number.isFinite(frequency) || frequency < 24 || frequency > 1700 || !RATES.includes(sampleRate)) return;
 
-  if (!Number.isFinite(f) || f < 24 || f > 1700 || !RATES.includes(rate)) return;
+  const frequencyChanged = frequency !== slot.frequency;
+  const rateChanged = sampleRate !== slot.sampleRate;
+  if (!frequencyChanged && !rateChanged) return;
 
-  const changed = f !== state.frequency || rate !== state.sampleRate;
-  if (!changed) return;
+  slot.frequency = frequency;
+  slot.sampleRate = sampleRate;
 
-  state.frequency = f;
-  state.sampleRate = rate;
-
-  if (greeted) {
-    // Drop old IQ and reset all demodulators together.
+  if (slot.id === 1 && greeted) {
     pending = Buffer.alloc(0);
-    dsp = new FM(rate);
+    dsp = new FM(sampleRate);
     rds = null;
-
-    command(0x02, rate);
-    command(0x01, Math.round(f * 1e6));
+    command(0x02, sampleRate);
+    command(0x01, Math.round(frequency * 1e6));
   }
 
-  broadcast({ rds: { ps: "", pi: "", rt: "" } });
+  if (slot.id === 1) {
+    for (const [ws, user] of clients) {
+      if (user.active && user.slotId === 1) send(ws, { rds: { ps: "", pi: "", rt: "" } });
+    }
+  } else {
+    sendSlotRds(slot);
+  }
   publish();
 }
+
+function sendSlotRds(slot) {
+  const data = {
+    pi: "S" + String(slot.id).padStart(3, "0"),
+    ps: "SIM SLOT " + String(slot.id).padStart(2, "0"),
+    rt: "SIMULATED RECEIVER - NO LIVE RF SIGNAL"
+  };
+  for (const [ws, c] of clients) if (c.active && c.slotId === slot.id) send(ws, { rds: data });
+}
+
+// Generate clearly-labelled test audio and spectrum for simulator slots.
+// These are not RF recordings and do not represent real stations.
+function simulateSlot(slot) {
+  const audio = new Int16Array(2400); // 50 ms at 48 kHz
+  const tone = 260 + slot.id * 73;
+  const phaseOffset = Date.now() / 1000;
+  for (let i = 0; i < audio.length; i++) {
+    const t = phaseOffset + i / 48000;
+    const sample = Math.sin(2 * Math.PI * tone * t) * 0.055 + (Math.random() - 0.5) * 0.012;
+    audio[i] = Math.max(-32767, Math.min(32767, sample * 32767));
+  }
+
+  const waterfall = new Uint8Array(1024);
+  for (let i = 0; i < waterfall.length; i++) waterfall[i] = 12 + Math.floor(Math.random() * 25);
+  const peaks = [150 + slot.id * 11, 430 + slot.id * 7, 760 - slot.id * 9];
+  for (const center of peaks) {
+    for (let d = -12; d <= 12; d++) {
+      const at = center + d;
+      if (at >= 0 && at < waterfall.length) waterfall[at] = Math.max(waterfall[at], 190 - Math.abs(d) * 8);
+    }
+  }
+
+  const mpx = new Uint8Array(1024);
+  for (let i = 0; i < mpx.length; i++) mpx[i] = 18 + Math.floor(Math.random() * 15);
+  for (const center of [10, 430, 870]) {
+    for (let d = -8; d <= 8; d++) {
+      const at = center + d;
+      if (at >= 0 && at < mpx.length) mpx[at] = Math.max(mpx[at], 165 - Math.abs(d) * 9);
+    }
+  }
+
+  sendToSlot(slot.id, packet(1, audio));
+  sendToSlot(slot.id, packet(2, waterfall));
+  if ([...clients.values()].some(c => c.active && c.slotId === slot.id && c.mpx)) {
+    sendToSlot(slot.id, packet(3, mpx));
+  }
+}
+
+const simulatorTimer = setInterval(() => {
+  for (let i = 1; i < slots.length; i++) simulateSlot(slots[i]);
+}, 50);
 
 // ==================== WEBSOCKET CLIENTS ====================
 
 server.on("connection", ws => {
   const id = nextId++;
-
   const c = {
     id,
     name: "Listener " + id,
+    slotId: 1,
     admin: false,
     owner: false,
     active: false,
@@ -820,214 +921,119 @@ server.on("connection", ws => {
     lastChat: 0,
     token: ""
   };
-
   clients.set(ws, c);
-
-  send(ws, snapshot());
+  send(ws, snapshotFor(c));
   send(ws, { chatName: c.name });
-
   ws.on("error", () => {});
 
   ws.on("message", raw => {
     let req;
-
-    try {
-      req = JSON.parse(raw.toString());
-    } catch {
-      return;
-    }
-
+    try { req = JSON.parse(raw.toString()); } catch { return; }
     if (!req || typeof req !== "object" || c.blocked) return;
 
-    if (
-      typeof req.clientToken === "string" &&
-      /^[a-f0-9]{32}$/.test(req.clientToken)
-    ) {
+    if (typeof req.clientToken === "string" && /^[a-f0-9]{32}$/.test(req.clientToken)) {
       if (banned.has(req.clientToken)) {
         send(ws, { removed: true });
         ws.close(1008, "Banned");
         return;
       }
-
       c.token = req.clientToken;
     }
 
     if (typeof req.listenerName === "string") {
-      const name = req.listenerName
-        .replace(/[\x00-\x1f\x7f]/g, "")
-        .trim()
-        .slice(0, 24);
-
+      const name = req.listenerName.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 24);
       if (name) {
         c.name = name;
         c.active = true;
-        send(ws, { chatName: name });
-        roster();
       }
+    }
+
+    if (Number.isInteger(Number(req.slotId)) && req.slotId !== undefined) {
+      c.slotId = Math.max(1, Math.min(8, Number(req.slotId)));
     }
 
     if (typeof req.mpx === "boolean") c.mpx = req.mpx;
 
-    // ==================== ADMIN / OWNER LOGIN ====================
-
     if (req.adminLogin !== undefined || req.ownerLogin !== undefined) {
       const now = Date.now();
-
-      if (now - c.lastAttempt > 60000) {
-        c.attempts = 0;
-        c.lastAttempt = now;
-      }
-
+      if (now - c.lastAttempt > 60000) { c.attempts = 0; c.lastAttempt = now; }
       if (++c.attempts > 5) {
-        send(ws, {
-          adminResult: "Too many attempts. Wait one minute."
-        });
+        send(ws, { adminResult: "Too many attempts. Wait one minute." });
         return;
       }
-
       if (req.adminLogin !== undefined) {
         c.admin = matches(req.adminLogin, ADMIN_PASSWORD);
-
         if (!c.admin) c.owner = false;
-
-        send(ws, {
-          adminResult: c.admin
-            ? "Authenticated"
-            : "Invalid admin password",
-          admin: c.admin
-        });
-
+        send(ws, { adminResult: c.admin ? "Authenticated" : "Invalid admin password", admin: c.admin });
         if (c.admin) roster();
       } else if (c.admin) {
         if (matches(req.ownerLogin, OWNER_PASSWORD)) {
           c.owner = true;
-
-          send(ws, {
-            owner: true,
-            adminResult: "Owner tag enabled"
-          });
-        } else {
-          send(ws, {
-            adminResult: "Invalid owner password"
-          });
-        }
-
+          send(ws, { owner: true, adminResult: "Owner tag enabled" });
+        } else send(ws, { adminResult: "Invalid owner password" });
         roster();
       }
-
       return;
     }
 
-    // ==================== ADMIN ACTIONS ====================
-
     if (req.adminAction && c.admin) {
-      const a = req.adminAction;
-
-      if (a === "logout") {
-        c.admin = false;
-        c.owner = false;
+      const action = req.adminAction;
+      if (action === "logout") {
+        c.admin = false; c.owner = false;
         send(ws, { admin: false, owner: false });
       }
-
-      if (a === "ownerOff") {
-        c.owner = false;
-        send(ws, { owner: false });
-      }
-
-      if (a === "lock") state.locked = !state.locked;
-      if (a === "chat") state.chatEnabled = !state.chatEnabled;
-      if (a === "maintenance") state.maintenance = !state.maintenance;
-      if (a === "restart") restartRadio();
-
-      if (a === "clear") {
-        chatHistory = [];
-        broadcast({ clearChat: true });
-      }
-
-      if (a === "kick" || a === "ban") {
-        for (const [other, u] of clients) {
-          if (u.id === Number(req.target) && other !== ws) {
-            // Ban applies to the browser token until the bridge restarts.
-            if (a === "ban" && u.token) banned.add(u.token);
-
+      if (action === "ownerOff") { c.owner = false; send(ws, { owner: false }); }
+      if (action === "lock") state.locked = !state.locked;
+      if (action === "chat") state.chatEnabled = !state.chatEnabled;
+      if (action === "maintenance") state.maintenance = !state.maintenance;
+      if (action === "restart") restartRadio();
+      if (action === "clear") { chatHistory = []; broadcast({ clearChat: true }); }
+      if (action === "kick" || action === "ban") {
+        for (const [other, user] of clients) {
+          if (user.id === Number(req.target) && other !== ws) {
+            if (action === "ban" && user.token) banned.add(user.token);
             send(other, { removed: true });
             other.close(1008, "Removed by admin");
           }
         }
       }
-
-      if (a === "unban") banned.delete(String(req.target));
-
+      if (action === "unban") banned.delete(String(req.target));
       publish();
       roster();
     }
 
-    // ==================== CHAT MESSAGES ====================
-
-    if (
-      req.chat !== undefined &&
-      typeof req.chat === "string" &&
-      c.active &&
-      state.chatEnabled &&
-      !state.maintenance
-    ) {
-      const text = req.chat.trim().slice(0, 300);
+    if (req.chat !== undefined && typeof req.chat === "string" && c.active && state.chatEnabled && !state.maintenance) {
+      const message = req.chat.trim().slice(0, 300);
       const now = Date.now();
-
-      if (text && now - c.lastChat >= 1000) {
+      if (message && now - c.lastChat >= 1000) {
         c.lastChat = now;
-
-        const msg = {
-          chat: {
-            name: c.name,
-            text,
-            owner: c.owner
-          }
-        };
-
-        chatHistory.push(msg);
-
+        const item = { chat: { name: c.name, text: message, owner: c.owner, slotId: c.slotId } };
+        chatHistory.push(item);
         if (chatHistory.length > 100) chatHistory.shift();
-
-        broadcast(msg);
+        broadcast(item);
       }
     }
 
-    // ==================== SHARED TUNING ====================
-
-    if (
-      (c.admin || (!state.locked && !state.maintenance)) &&
-      (req.frequency !== undefined || req.sampleRate !== undefined)
-    ) {
-      changeTuning(req);
-    }
-
-    // Gain is shared too; only administrators may change it.
-    if (c.admin && (req.agc !== undefined || req.gain !== undefined)) {
-      if (typeof req.agc === "boolean") state.agc = req.agc;
-
-      if (
-        Number.isInteger(req.gain) &&
-        req.gain >= 0 &&
-        req.gain < state.gains
-      ) {
-        state.gain = req.gain;
-      }
-
-      applyGain();
+    if (req.slotId !== undefined) {
+      sendSlot(ws, c);
+      roster();
       publish();
+    }
+
+    if ((c.admin || (!state.locked && !state.maintenance)) &&
+        (req.frequency !== undefined || req.sampleRate !== undefined)) {
+      changeTuning(c, req);
     }
   });
 
   ws.on("close", () => {
     clients.delete(ws);
     roster();
+    publish();
   });
 
   c.ip = ws._socket.remoteAddress;
-
-  for (const msg of chatHistory) send(ws, msg);
-
+  for (const item of chatHistory) send(ws, item);
   roster();
 });
 
@@ -1123,6 +1129,7 @@ function startTunnel() {
 
 function stop() {
   stopping = true;
+  clearInterval(simulatorTimer);
   clearTimeout(tunnelRetry);
 
   if (tunnel) tunnel.kill();
